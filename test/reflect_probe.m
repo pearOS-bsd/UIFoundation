@@ -5,6 +5,11 @@
 #import <objc/runtime.h>
 #ifdef APPLE_APPKIT
 #import <AppKit/AppKit.h>
+#else
+#import "../src/NSTextList.h"
+#import "../src/NSTextBlock.h"
+#import "../src/NSTextTable.h"
+#import "../src/NSTextTableBlock.h"
 #endif
 
 static void L(NSString *fmt, ...) { va_list ap; va_start(ap, fmt); NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap); printf("%s\n", s.UTF8String); }
