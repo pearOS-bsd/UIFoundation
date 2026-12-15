@@ -58,6 +58,7 @@ static void Try(NSString *what, void (^b)(void)) { @try { b(); } @catch (NSExcep
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         Log = [NSMutableString string];
         L(@"== classes");

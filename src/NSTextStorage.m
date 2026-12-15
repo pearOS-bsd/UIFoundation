@@ -38,7 +38,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     return [super allocWithZone:zone];
 }
 
-- (instancetype)init { return [self initWithString:@""]; }
+- (instancetype)init { return [super init]; }
 
 - (id<NSTextStorageDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSTextStorageDelegate>)d { _delegate = d; }
