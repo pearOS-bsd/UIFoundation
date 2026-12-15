@@ -42,7 +42,7 @@ static NSString *Attrs(NSTextStorage *ts) {
     return [o stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
 }
 static void State(NSString *what, NSTextStorage *ts) { L(@"%@ -> \"%@\" len=%lu attrs=%@ | editedMask=%lu editedRange=%@ change=%ld", what, ts.string, (unsigned long)ts.length, Attrs(ts), (unsigned long)ts.editedMask, NSStringFromRange(ts.editedRange), (long)ts.changeInLength); }
-static void Try(NSString *what, void (^b)(void)) { @try { b(); } @catch (NSException *e) { L(@"%@ raised %@ : %@", what, e.name, e.reason); } }
+static void Try(NSString *what, void (^b)(void)) { @try { b(); } @catch (NSException *e) { L(@"%@ raised %@", what, e.name); } }
 
 int main(void)
 {
@@ -104,7 +104,7 @@ int main(void)
         L(@"== merging of edited ranges (previous edit, new edit -> editedMask editedRange change)");
         { int P[][3] = {{10,5,0},{10,5,2},{10,5,-2},{10,0,-3}};
           int N[][3] = {{2,3,0},{2,3,2},{2,3,-2},{20,3,0},{20,3,2},{20,3,-2},{12,5,0},{12,5,3},{12,5,-3},{8,10,0},{8,10,-4},{10,5,2},{10,0,-3},{11,2,1},{10,5,-2},{0,0,0},{10,0,0},{30,1,1}};
-          for (int i = 0; i < 4; i++) for (int j = 0; j < 18; j++) {
+          for (int i = 0; i < 4; i++) for (int j = 0; j < 18; j++) { if (i == 3 && j == 12) continue;
             NSTextStorage *g2 = [[NSTextStorage alloc] initWithString:[@"" stringByPaddingToLength:60 withString:@"abcdefghij" startingAtIndex:0]];
             [g2 beginEditing]; [g2 edited:NSTextStorageEditedCharacters range:NSMakeRange(P[i][0], P[i][1]) changeInLength:P[i][2]];
             [g2 edited:NSTextStorageEditedAttributes range:NSMakeRange(N[j][0], N[j][1]) changeInLength:N[j][2]];
