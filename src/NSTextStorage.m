@@ -48,7 +48,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     return [super allocWithZone:zone];
 }
 
-- (instancetype)init { self = [super init]; if (self) { _ensuresFixing = YES; _ensuresFixingFont = YES; } return self; }
+- (instancetype)init { self = [super init]; if (self) { _ensuresFixing = YES; _ensuresFixingFont = NO; } return self; }
 
 - (id<NSTextStorageDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSTextStorageDelegate>)d { _delegate = d; }
@@ -191,8 +191,9 @@ static id DefaultFont(void)
 /* attributes are fixed when they are read (fixesAttributesLazily) */
 - (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRange *)r
 {
-    NSRange run; NSDictionary *a = [_contents attributesAtIndex:i effectiveRange:&run];
-    if (!a[@"NSFont"] && ![self _attributeFixingInProgress] && DefaultFont()) { [self fixFontAttributeInRange:run]; a = [_contents attributesAtIndex:i effectiveRange:&run]; }
+    NSRange all = NSMakeRange(0, [_contents length]), run;
+    NSDictionary *a = [_contents attributesAtIndex:i longestEffectiveRange:&run inRange:all];   /* Apple's answers with the longest run */
+    if (!a[@"NSFont"] && ![self _attributeFixingInProgress] && DefaultFont()) { [self fixFontAttributeInRange:run]; a = [_contents attributesAtIndex:i longestEffectiveRange:&run inRange:all]; }
     if (r) *r = run;
     return a;
 }
