@@ -1,0 +1,28 @@
+name: reflect
+on:
+  push:
+    paths: ['src/NSText[LBT]*', 'test/reflect_probe.m', '.github/workflows/reflect.yml']
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: The program against Apple's classes
+        run: |
+          mkdir -p out
+          CL='@"NSTextList", @"NSTextBlock", @"NSTextTable", @"NSTextTableBlock"'
+          clang -fobjc-arc -DAPPLE_APPKIT "-DCLASSES=$CL" -o out/apple test/reflect_probe.m -framework AppKit -framework Foundation
+          out/apple > out/apple.txt 2> out/apple.err || echo "apple exit $?"
+          cat out/apple.txt; echo ---; cat out/apple.err
+      - name: The same program against ours
+        run: |
+          CL='@"NSTextList", @"NSTextBlock", @"NSTextTable", @"NSTextTableBlock"'
+          clang -fobjc-arc "-DCLASSES=$CL" -o out/ours src/NSTextList.m src/NSTextBlock.m src/NSTextTable.m src/NSTextTableBlock.m test/reflect_probe.m -framework Foundation -framework CoreGraphics
+          out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
+          cat out/ours.txt; echo ---; cat out/ours.err
+      - name: Diff (Apple, ours)
+        run: diff -u out/apple.txt out/ours.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reflect, path: out }
