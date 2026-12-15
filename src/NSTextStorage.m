@@ -54,7 +54,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
 {
     if (!_layoutManagers) _layoutManagers = [NSMutableArray array];
     [_layoutManagers addObject:lm];   /* Apple's does not look for a duplicate */
-    if ([lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:self];
+    if ([(id)lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:self];
 }
 
 - (void)removeLayoutManager:(NSLayoutManager *)lm
@@ -62,7 +62,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     NSUInteger i = [_layoutManagers indexOfObjectIdenticalTo:lm];
     if (i == NSNotFound) return;
     [_layoutManagers removeObjectAtIndex:i];
-    if ([lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:nil];
+    if ([(id)lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:nil];
 }
 
 - (void)beginEditing { _editCount++; }
@@ -123,7 +123,7 @@ static id DefaultFont(void)
     if ([dg respondsToSelector:@selector(textStorage:willProcessEditing:range:changeInLength:)]) [dg textStorage:self willProcessEditing:_mask range:[self editedRange] changeInLength:_delta];
     er = [self editedRange]; m = _mask; d = _delta;
     NSRange fix = er; if (fix.location != NSNotFound) { NSUInteger len = [self length]; if (fix.location > len) fix.length = 0, fix.location = len; else if (NSMaxRange(fix) > len) fix.length = len - fix.location; [self fixAttributesInRange:fix]; }
-    for (id lm in [_layoutManagers copy]) {
+    for (id lm in [[_layoutManagers copy] reverseObjectEnumerator]) {   /* the last one added is told first */
         if ([lm respondsToSelector:@selector(processEditingForTextStorage:edited:range:changeInLength:invalidatedRange:)])
             [(id<NSTextStorageObserving>)lm processEditingForTextStorage:self edited:m range:er changeInLength:d invalidatedRange:er];
     }
@@ -131,6 +131,21 @@ static id DefaultFont(void)
     if ([dg respondsToSelector:@selector(textStorage:didProcessEditing:range:changeInLength:)]) [dg textStorage:self didProcessEditing:_mask range:[self editedRange] changeInLength:_delta];
     _eLength = _eValid ? _eEnd - _eStart : _eLength; _eValid = NO; _mask = 0; _delta = 0;
     _processing = NO;
+}
+
+/* coding: Apple's keys are those of NSAttributedString (NSString, NSAttributes, NSAttributeInfo) and NSDelegate; the archived class is NSTextStorage */
+- (void)encodeWithCoder:(NSCoder *)c
+{
+    [[[NSMutableAttributedString alloc] initWithAttributedString:self] encodeWithCoder:c];
+    [c encodeConditionalObject:_delegate forKey:@"NSDelegate"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)c
+{
+    NSMutableAttributedString *m = [[NSMutableAttributedString alloc] initWithCoder:c];
+    self = [self initWithAttributedString:m];
+    if (self) _delegate = [c decodeObjectForKey:@"NSDelegate"];
+    return self;
 }
 
 @end
