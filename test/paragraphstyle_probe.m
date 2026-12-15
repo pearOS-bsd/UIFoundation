@@ -11,9 +11,10 @@
 
 static void L(NSString *fmt, ...) { va_list ap; va_start(ap, fmt); NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap); printf("%s\n", s.UTF8String); }
 static void Try(NSString *what, void (^b)(void)) { @try { b(); } @catch (NSException *e) { L(@"%@ raised %@", what, e.name); } }
-static NSString *Tab(NSTextTab *t) { return [NSString stringWithFormat:@"{%ld %g %@}", (long)t.alignment, t.location, [[t.options description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]]; }
+static NSString *Mask(NSString *s) { return [s stringByReplacingOccurrencesOfString:@"0x[0-9a-f]+" withString:@"0xPTR" options:NSRegularExpressionSearch range:NSMakeRange(0, s.length)]; }
+static NSString *Tab(NSTextTab *t) { return [NSString stringWithFormat:@"{%ld %g %@}", (long)t.alignment, t.location, [[t.options allKeys] sortedArrayUsingSelector:@selector(compare:)]]; }
 static NSString *Tabs(NSArray *a) { NSMutableArray *o = [NSMutableArray array]; for (id t in a) [o addObject:[t isKindOfClass:[NSTextTab class]] ? Tab(t) : NSStringFromClass([t class])]; return [o componentsJoinedByString:@" "]; }
-static NSArray *Props(void) { return @[@"alignment", @"lineBreakMode", @"baseWritingDirection", @"lineSpacing", @"paragraphSpacing", @"paragraphSpacingBefore", @"headIndent", @"tailIndent", @"firstLineHeadIndent", @"minimumLineHeight", @"maximumLineHeight", @"lineHeightMultiple", @"hyphenationFactor", @"defaultTabInterval", @"allowsDefaultTighteningForTruncation", @"tighteningFactorForTruncation", @"lineBreakStrategy", @"usesDefaultHyphenation", @"headerLevel", @"textLists", @"textBlocks", @"allowsHangingPunctuation", @"compositionLanguage", @"baselineInterval", @"horizontalAlignment", @"isFullyJustified", @"listIntentOrdinal", @"codeBlockIntentLanguageHint"]; }
+static NSArray *Props(void) { return @[@"alignment", @"lineBreakMode", @"baseWritingDirection", @"lineSpacing", @"paragraphSpacing", @"paragraphSpacingBefore", @"headIndent", @"tailIndent", @"firstLineHeadIndent", @"minimumLineHeight", @"maximumLineHeight", @"lineHeightMultiple", @"hyphenationFactor", @"defaultTabInterval", @"allowsDefaultTighteningForTruncation", @"tighteningFactorForTruncation", @"lineBreakStrategy", @"usesDefaultHyphenation", @"headerLevel", @"textLists", @"textBlocks", @"allowsHangingPunctuation", @"listIntentOrdinal", @"codeBlockIntentLanguageHint"]; }
 static void Dump(NSString *tag, NSParagraphStyle *p)
 {
     NSMutableString *o = [NSMutableString stringWithFormat:@"%@ [%@]:", tag, NSStringFromClass([p class])];
@@ -68,7 +69,16 @@ int main(void)
         a.lineSpacing = 2; L(@"after lineSpacing %d ; copy equal %d ; mutableCopy equal %d", [a isEqual:b], [a isEqual:[a copy]], [a isEqual:[a mutableCopy]]);
         b.lineSpacing = 2; b.alignment = NSTextAlignmentRight; L(@"other alignment %d", [a isEqual:b]);
         { NSMutableParagraphStyle *x = [NSMutableParagraphStyle new], *y = [NSMutableParagraphStyle new]; y.tabStops = @[t10]; L(@"tabStops differ -> equal %d", [x isEqual:y]);
-          y = [NSMutableParagraphStyle new]; y.hyphenationFactor = 0.5; L(@"hyphenation differs -> equal %d", [x isEqual:y]); y = [NSMutableParagraphStyle new]; y.allowsDefaultTighteningForTruncation = YES; L(@"tightening differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; y.hyphenationFactor = 0.5; L(@"hyphenation differs -> equal %d", [x isEqual:y]); y = [NSMutableParagraphStyle new]; y.allowsDefaultTighteningForTruncation = NO; L(@"tightening differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; [y setValue:@0.5 forKey:@"tighteningFactorForTruncation"]; L(@"tightening factor differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; [y setValue:@1 forKey:@"lineBreakStrategy"]; L(@"line break strategy differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; y.lineBreakMode = NSLineBreakByClipping; L(@"line break mode differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; y.lineHeightMultiple = 2; L(@"multiple differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; y.paragraphSpacingBefore = 2; L(@"spacing before differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; [y setValue:@YES forKey:@"usesDefaultHyphenation"]; L(@"usesDefaultHyphenation differs -> equal %d", [x isEqual:y]);
+          y = [NSMutableParagraphStyle new]; y.tabStops = [y.tabStops copy]; L(@"tabStops reassigned -> equal %d", [x isEqual:y]);
+          L(@"nil equal %d ; other class equal %d", [x isEqual:nil], [x isEqual:@"x"]); }
+        { NSMutableParagraphStyle *x = [NSMutableParagraphStyle new], *y = [NSMutableParagraphStyle new];
           y = [NSMutableParagraphStyle new]; y.baseWritingDirection = NSWritingDirectionRightToLeft; L(@"direction differs -> equal %d", [x isEqual:y]); y = [NSMutableParagraphStyle new]; y.defaultTabInterval = 4; L(@"tab interval differs -> equal %d", [x isEqual:y]); }
         L(@"copy of a mutable is independent: %d", ^{ NSMutableParagraphStyle *x = [NSMutableParagraphStyle new]; NSParagraphStyle *c = [x copy]; x.headIndent = 9; return c.headIndent == 0; }());
         L(@"description of default: %@", [d description]);
@@ -77,7 +87,9 @@ int main(void)
 
         L(@"== NSTextTab");
         NSTextTab *t = [[NSTextTab alloc] initWithType:NSDecimalTabStopType location:42.5];
-        L(@"initWithType decimal: %@ ; description %@", Tab(t), [t description]);
+        L(@"initWithType decimal: %@ ; description %@", Tab(t), Mask([t description]));
+        for (long al = 0; al < 6; al++) L(@"description of alignment %ld: %@", al, [[[NSTextTab alloc] initWithTextAlignment:(NSTextAlignment)al location:12.25 options:@{}] description]);
+        L(@"description with options: %@", Mask([[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:3 options:@{@"k": @"v"}] description]));
         for (long ty = 0; ty < 5; ty++) { NSTextTab *u = [[NSTextTab alloc] initWithType:(NSTextTabType)ty location:1]; L(@"type %ld -> alignment %ld options %lu", ty, (long)u.alignment, (unsigned long)u.options.count); }
         for (long al = 0; al < 5; al++) { NSTextTab *u = [[NSTextTab alloc] initWithTextAlignment:(NSTextAlignment)al location:2 options:@{}]; L(@"alignment %ld -> %ld", al, (long)u.alignment); }
         NSTextTab *w = [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:-4 options:@{NSTabColumnTerminatorsAttributeName: [NSCharacterSet characterSetWithCharactersInString:@",."]}];
@@ -91,7 +103,10 @@ int main(void)
             NSMutableArray *lines = [NSMutableArray array]; for (id o in pl[@"$objects"]) { if ([o isKindOfClass:[NSDictionary class]]) { if (o[@"$classname"]) [lines addObject:[NSString stringWithFormat:@"class %@", o[@"$classes"]]]; else { NSMutableArray *ks = [NSMutableArray array]; for (NSString *k in [[o allKeys] sortedArrayUsingSelector:@selector(compare:)]) { id v = o[k]; [ks addObject:[v isKindOfClass:[NSNumber class]] ? [NSString stringWithFormat:@"%@=%@", k, v] : k]; } [lines addObject:[NSString stringWithFormat:@"keys %@", [ks componentsJoinedByString:@","]]]; } } }
             L(@"%@: %@", name, [lines componentsJoinedByString:@" | "]);
             NSError *err = nil; id back = [NSKeyedUnarchiver unarchivedObjectOfClass:[obj class] fromData:dd error:&err]; L(@"  round trip %@ equal=%d%@", NSStringFromClass([back class]), [back isEqual:obj], err ? [NSString stringWithFormat:@" error %ld", (long)err.code] : @""); }); };
-        arch(@"default style", d); arch(@"configured style", [src copy]); arch(@"mutable style", src); arch(@"tab", t);
+        { NSMutableParagraphStyle *e1 = [NSMutableParagraphStyle new]; e1.alignment = NSTextAlignmentLeft; e1.tabStops = @[]; e1.allowsDefaultTighteningForTruncation = NO; arch(@"left, no tabs, no tightening", e1);
+          NSMutableParagraphStyle *e2 = [NSMutableParagraphStyle new]; e2.alignment = NSTextAlignmentRight; e2.baseWritingDirection = NSWritingDirectionLeftToRight; e2.lineBreakMode = NSLineBreakByCharWrapping; arch(@"right, ltr, char wrapping", e2);
+          NSMutableParagraphStyle *e3 = [NSMutableParagraphStyle new]; e3.alignment = NSTextAlignmentJustified; [e3 setValue:@1 forKey:@"lineBreakStrategy"]; [e3 setValue:@0.5 forKey:@"tighteningFactorForTruncation"]; [e3 setValue:@YES forKey:@"usesDefaultHyphenation"]; arch(@"justified, strategy, tightening factor, default hyphenation", e3); }
+        arch(@"default style", d); arch(@"configured style", [src copy]); arch(@"mutable style", src); arch(@"tab", t); arch(@"left tab", [[NSTextTab alloc] initWithType:NSLeftTabStopType location:7]); arch(@"tab with options", [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:7 options:@{@"k": @"v"}]);
     }
     return 0;
 }
