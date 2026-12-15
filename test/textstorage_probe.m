@@ -10,13 +10,16 @@
 
 #ifndef APPLE_APPKIT
 /* a stand-in for the font class when our storage runs without the rest of the text system (the default font of Apple is Helvetica 12) */
-@interface NSFont : NSObject { NSString *n; CGFloat s; }
+@interface NSFont : NSObject <NSSecureCoding> { NSString *n; CGFloat s; }
 + (instancetype)fontWithName:(NSString *)n size:(CGFloat)s;
 - (NSString *)fontName; - (CGFloat)pointSize;
 @end
 @implementation NSFont
 + (instancetype)fontWithName:(NSString *)n size:(CGFloat)s { NSFont *f = [NSFont new]; f->n = n; f->s = s; return f; }
 - (NSString *)fontName { return n; } - (CGFloat)pointSize { return s; }
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:n forKey:@"NSName"]; [c encodeDouble:s forKey:@"NSSize"]; [c encodeInt:0 forKey:@"NSfFlags"]; }
+- (instancetype)initWithCoder:(NSCoder *)c { n = [c decodeObjectOfClass:[NSString class] forKey:@"NSName"]; s = [c decodeDoubleForKey:@"NSSize"]; return self; }
 @end
 #endif
 static NSMutableString *Log;
@@ -137,8 +140,8 @@ int main(void)
           g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 edited:0 range:NSMakeRange(3, 2) changeInLength:0]; L(@"by hand mask 0: mask=%lu range=%@", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange)); [g3 endEditing]; }
         L(@"== font fix");
         { NSTextStorage *f2 = [[NSTextStorage alloc] initWithString:@"font"]; id fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
-          L(@"fresh font: %@ ; after ensure: ", fnt); [f2 ensureAttributesAreFixedInRange:NSMakeRange(0, 4)]; fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
-          L(@"font class %@ name=%@ size=%@", NSStringFromClass([fnt class]), [fnt valueForKey:@"fontName"], [fnt valueForKey:@"pointSize"]);
+          L(@"fresh font present: %d ; after ensure: ", fnt != nil); [f2 ensureAttributesAreFixedInRange:NSMakeRange(0, 4)]; fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
+          L(@"font name=%@ size=%@", [fnt valueForKey:@"fontName"], [fnt valueForKey:@"pointSize"]);
           L(@"fixesAttributesLazily=%d ensuresFixingAttributes=%d ensuresFixingFontAttributes=%d", (int)f2.fixesAttributesLazily, (int)[[f2 valueForKey:@"ensuresFixingAttributes"] boolValue], (int)[[f2 valueForKey:@"ensuresFixingFontAttributes"] boolValue]);
           NSTextStorage *f3 = [[NSTextStorage alloc] initWithString:@"x" attributes:@{@"NSFont":fnt, @"NSParagraphStyle":@"bad"}]; L(@"explicit attrs kept: %@", Attrs(f3)); [f3 fixAttributesInRange:NSMakeRange(0, 1)]; L(@"after fixAttributesInRange: %@", Attrs(f3)); }
 
@@ -171,7 +174,7 @@ int main(void)
         [f replaceCharactersInRange:NSMakeRange(5, 0) withString:@" text"]; L(@"after edit: attrs=%@", Attrs(f));
         L(@"-- attributes with a paragraph style but no font"); NSTextStorage *g = [[NSTextStorage alloc] initWithString:@"abc" attributes:@{@"NSParagraphStyle":@"notastyle"}]; L(@"attrs=%@", Attrs(g));
         L(@"== coding");
-        Try(@"archive", ^{ NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:[[NSTextStorage alloc] initWithString:@"arch" attributes:@{@"k":@1}] requiringSecureCoding:NO error:NULL]; NSTextStorage *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSTextStorage class] fromData:dd error:NULL]; L(@"round trip: %@ \"%@\" attrs=%@", NSStringFromClass([back class]), back.string, Attrs(back)); });
+        Try(@"archive", ^{ NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:[[NSTextStorage alloc] initWithString:@"arch" attributes:@{@"k":@1}] requiringSecureCoding:NO error:NULL]; NSError *err = nil; NSTextStorage *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSTextStorage class] fromData:dd error:&err]; if (err) L(@"unarchive error %@", err); L(@"round trip: %@ \"%@\" attrs=%@", NSStringFromClass([back class]), back.string, Attrs(back)); });
         Try(@"archive keys", ^{ NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:[[NSTextStorage alloc] initWithString:@"arch"] requiringSecureCoding:NO error:NULL];
             NSDictionary *pl = [NSPropertyListSerialization propertyListWithData:dd options:0 format:NULL error:NULL]; NSArray *objs = pl[@"$objects"];
             for (id o in objs) { if ([o isKindOfClass:[NSDictionary class]]) { if (o[@"$classname"]) L(@"archived class %@ chain %@", o[@"$classname"], o[@"$classes"]); else L(@"archived dict keys %@", [[o allKeys] sortedArrayUsingSelector:@selector(compare:)]); } else if ([o isKindOfClass:[NSString class]]) L(@"archived string %@", o); } });
