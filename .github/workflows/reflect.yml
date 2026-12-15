@@ -22,7 +22,8 @@ jobs:
           out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
           cat out/ours.txt; echo ---; cat out/ours.err
       - name: Diff (Apple, ours)
-        run: diff -u out/apple.txt out/ours.txt || echo "DIFFERENT: $(diff out/apple.txt out/ours.txt | grep -c '^[<>]') lines"
+        run: |
+          diff -u out/apple.txt out/ours.txt || echo "DIFFERENT, $(diff out/apple.txt out/ours.txt | grep -c '^[<>]') lines"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: reflect, path: out }
