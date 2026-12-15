@@ -29,8 +29,14 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     __weak id<NSTextStorageObserving> _observer;
     BOOL _processing;
     BOOL _fixing;
+    BOOL _ensuresFixing, _ensuresFixingFont;
 }
 
+- (BOOL)ensuresFixingAttributes { return _ensuresFixing; }
+- (void)setEnsuresFixingAttributes:(BOOL)f { _ensuresFixing = f; }
+- (BOOL)ensuresFixingFontAttributes { return _ensuresFixingFont; }
+- (void)setEnsuresFixingFontAttributes:(BOOL)f { _ensuresFixingFont = f; }
+- (void)_setInitialEditedLength:(NSUInteger)n { _eLength = n; }
 - (BOOL)_attributeFixingInProgress { return _fixing; }
 - (void)_setAttributeFixingInProgress:(BOOL)f { _fixing = f; }
 
@@ -42,7 +48,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     return [super allocWithZone:zone];
 }
 
-- (instancetype)init { return [super init]; }
+- (instancetype)init { self = [super init]; if (self) { _ensuresFixing = YES; _ensuresFixingFont = YES; } return self; }
 
 - (id<NSTextStorageDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSTextStorageDelegate>)d { _delegate = d; }
@@ -96,9 +102,11 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
 /* the font of Apple's default text attributes: Helvetica 12 */
 static id DefaultFont(void)
 {
+    static id def;
+    if (def) return def;
     Class font = NSClassFromString(@"NSFont");
     if (!font) return nil;
-    return ((id (*)(id, SEL, id, CGFloat))objc_msgSend)((id)font, NSSelectorFromString(@"fontWithName:size:"), @"Helvetica", 12.0);
+    return def = ((id (*)(id, SEL, id, CGFloat))objc_msgSend)((id)font, NSSelectorFromString(@"fontWithName:size:"), @"Helvetica", 12.0);
 }
 
 - (void)fixFontAttributeInRange:(NSRange)r
@@ -164,14 +172,14 @@ static id DefaultFont(void)
 - (instancetype)initWithString:(NSString *)s attributes:(NSDictionary *)a
 {
     self = [super init];
-    if (self) _contents = [[NSMutableAttributedString alloc] initWithString:s ?: @"" attributes:a];
+    if (self) { _contents = [[NSMutableAttributedString alloc] initWithString:s ?: @"" attributes:a]; [self _setInitialEditedLength:[_contents length]]; }
     return self;
 }
 - (instancetype)initWithString:(NSString *)s { return [self initWithString:s attributes:nil]; }
 - (instancetype)initWithAttributedString:(NSAttributedString *)s
 {
     self = [super init];
-    if (self) _contents = [s mutableCopy] ?: [[NSMutableAttributedString alloc] init];
+    if (self) { _contents = [s mutableCopy] ?: [[NSMutableAttributedString alloc] init]; [self _setInitialEditedLength:[_contents length]]; }
     return self;
 }
 - (instancetype)init { return [self initWithString:@"" attributes:nil]; }

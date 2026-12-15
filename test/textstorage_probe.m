@@ -139,7 +139,7 @@ int main(void)
         { NSTextStorage *f2 = [[NSTextStorage alloc] initWithString:@"font"]; id fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
           L(@"fresh font: %@ ; after ensure: ", fnt); [f2 ensureAttributesAreFixedInRange:NSMakeRange(0, 4)]; fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
           L(@"font class %@ name=%@ size=%@", NSStringFromClass([fnt class]), [fnt valueForKey:@"fontName"], [fnt valueForKey:@"pointSize"]);
-          L(@"fixesAttributesLazily=%d ensuresFixingAttributes=%d", (int)f2.fixesAttributesLazily, (int)[[f2 valueForKey:@"ensuresFixingAttributes"] boolValue]);
+          L(@"fixesAttributesLazily=%d ensuresFixingAttributes=%d ensuresFixingFontAttributes=%d", (int)f2.fixesAttributesLazily, (int)[[f2 valueForKey:@"ensuresFixingAttributes"] boolValue], (int)[[f2 valueForKey:@"ensuresFixingFontAttributes"] boolValue]);
           NSTextStorage *f3 = [[NSTextStorage alloc] initWithString:@"x" attributes:@{@"NSFont":fnt, @"NSParagraphStyle":@"bad"}]; L(@"explicit attrs kept: %@", Attrs(f3)); [f3 fixAttributesInRange:NSMakeRange(0, 1)]; L(@"after fixAttributesInRange: %@", Attrs(f3)); }
 
         L(@"== delegate that edits during willProcess");
