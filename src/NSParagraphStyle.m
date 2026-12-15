@@ -187,6 +187,10 @@ static NSString *DirectionName(NSWritingDirection d) { return d == NSWritingDire
 
 @implementation NSMutableParagraphStyle
 
+@dynamic lineSpacing, paragraphSpacing, alignment, headIndent, tailIndent, firstLineHeadIndent, tabStops, minimumLineHeight, maximumLineHeight, lineBreakMode, baseWritingDirection, lineHeightMultiple,
+    paragraphSpacingBefore, hyphenationFactor, defaultTabInterval, allowsDefaultTighteningForTruncation, tighteningFactorForTruncation, lineBreakStrategy, usesDefaultHyphenation, headerLevel,
+    textLists, textBlocks, allowsHangingPunctuation, listIntentOrdinal, codeBlockIntentLanguageHint;
+
 #define SET(name, Name, type, field) - (void)set##Name:(type)v { field = v; }
 SET(lineSpacing, LineSpacing, CGFloat, _lineSpacing)
 SET(paragraphSpacing, ParagraphSpacing, CGFloat, _paragraphSpacing)
