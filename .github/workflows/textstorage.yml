@@ -1,7 +1,7 @@
 name: textstorage
 on:
   push:
-    paths: ['src/NSTextStorage.*', 'test/textstorage_*', '.github/workflows/textstorage.yml']
+    paths: ['src/NSTextStorage.*', 'test/textstorage_*', 'src/*.h', '.github/workflows/textstorage.yml']
   workflow_dispatch:
 jobs:
   compare:
@@ -21,6 +21,13 @@ jobs:
           cat out/ours.txt; echo ---; cat out/ours.err
       - name: Diff (Apple, ours)
         run: diff -u out/apple.txt out/ours.txt
+      - name: Ours in place of Apple's in a program that links the real AppKit (DYLD_INSERT_LIBRARIES)
+        continue-on-error: true
+        run: |
+          clang -fobjc-arc -dynamiclib -o out/libtextstorage.dylib src/NSTextStorage.m -framework Foundation -install_name @rpath/libtextstorage.dylib
+          clang -fobjc-arc -o out/override test/textstorage_override.m -framework AppKit -framework Foundation
+          echo "== without"; out/override
+          echo "== with"; DYLD_INSERT_LIBRARIES=$PWD/out/libtextstorage.dylib out/override
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: textstorage, path: out }
