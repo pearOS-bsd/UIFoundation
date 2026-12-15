@@ -1,65 +1,43 @@
-/*
- * NSParagraphStyle.h / NSMutableParagraphStyle — 1:1 reimplementation (core).
- * Public AppKit text API; physically ships in UIFoundation in the shared cache.
- *
- * Evidence: interface from the dyld shared cache (UIFoundation, macOS 26A5416b,
- * arm64e) via `ipsw dyld macho … UIFoundation --objc`:
- *
- *   @interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying,
- *                                            NSSecureCoding> {
- *       d _lineSpacing; d _paragraphSpacing; d _headIndent; d _tailIndent;
- *       d _firstLineHeadIndent; d _minimumLineHeight; d _maximumLineHeight;
- *       @"NSArray" _tabStops;
- *       {?="alignment"b4 "lineBreakMode"b4 "tabStopsIsMutable"b1
- *         "isNaturalDirection"b1 "rightToLeftDirection"b1 "fixedMultiple"b2
- *         "tightensForTruncation"b1 "refCount"b18} _flags;
- *       d _defaultTabInterval;
- *       @"NSParagraphStyleExtraData" _extraData;   // lineHeightMultiple,
- *                                                  // paragraphSpacingBefore,
- *                                                  // hyphenationFactor, …
- *   }
- *   @property (Tq,R) alignment;  (TQ,R) lineBreakMode;  (Tq,R) baseWritingDirection;
- *   (Td,R) lineSpacing/paragraphSpacing/headIndent/tailIndent/firstLineHeadIndent
- *          /minimumLineHeight/maximumLineHeight/lineHeightMultiple
- *          /paragraphSpacingBefore/defaultTabInterval;
- *   (Tf,R) hyphenationFactor;  (T@"NSArray",R,C) tabStops;
- *   +defaultParagraphStyle;  +defaultWritingDirectionForLanguage:;
- *
- * The _flags bitfield packs alignment (b0-3) and lineBreakMode (b4-7); the rest
- * of the properties live in ivars / _extraData. Per the work model we match the
- * observable contract, not Apple's exact ivar/_extraData packing. Markdown /
- * presentation-intent / textLists / textBlocks are stage2.
- */
+/* NSParagraphStyle.h -- our NSParagraphStyle and NSMutableParagraphStyle (UIFoundation), BSD-2-Clause.
+ * Interface from the class dump of UIFoundation (macOS 26); behaviour from test/paragraphstyle_probe.m run against Apple's classes.  The values of the enums are the ones of the current SDK. */
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
 typedef NS_ENUM(NSInteger, NSTextAlignment) {
     NSTextAlignmentLeft = 0,
-    NSTextAlignmentRight = 1,
-    NSTextAlignmentCenter = 2,
+    NSTextAlignmentCenter = 1,
+    NSTextAlignmentRight = 2,
     NSTextAlignmentJustified = 3,
-    NSTextAlignmentNatural = 4,
+    NSTextAlignmentNatural = 4
 };
 
-typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
+typedef NS_ENUM(NSInteger, NSWritingDirection) {
+    NSWritingDirectionNatural = -1,
+    NSWritingDirectionLeftToRight = 0,
+    NSWritingDirectionRightToLeft = 1
+};
+
+typedef NS_ENUM(NSInteger, NSLineBreakMode) {
     NSLineBreakByWordWrapping = 0,
-    NSLineBreakByCharWrapping = 1,
-    NSLineBreakByClipping = 2,
-    NSLineBreakByTruncatingHead = 3,
-    NSLineBreakByTruncatingTail = 4,
-    NSLineBreakByTruncatingMiddle = 5,
+    NSLineBreakByCharWrapping,
+    NSLineBreakByClipping,
+    NSLineBreakByTruncatingHead,
+    NSLineBreakByTruncatingTail,
+    NSLineBreakByTruncatingMiddle
 };
 
-typedef NS_ENUM(NSInteger, NSParagraphWritingDirection) {
-    NSParagraphWritingDirectionNatural = -1,
-    NSParagraphWritingDirectionLeftToRight = 0,
-    NSParagraphWritingDirectionRightToLeft = 1,
+typedef NS_ENUM(NSInteger, NSLineBreakStrategy) {
+    NSLineBreakStrategyNone = 0,
+    NSLineBreakStrategyPushOut = 1 << 0,
+    NSLineBreakStrategyHangulWordPriority = 1 << 1,
+    NSLineBreakStrategyStandard = 0xFFFF
 };
 
-@interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying>
+@class NSTextTab;
 
+@interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 @property (class, readonly, copy) NSParagraphStyle *defaultParagraphStyle;
++ (NSWritingDirection)defaultWritingDirectionForLanguage:(nullable NSString *)languageName;
 
 @property (readonly) CGFloat lineSpacing;
 @property (readonly) CGFloat paragraphSpacing;
@@ -67,40 +45,55 @@ typedef NS_ENUM(NSInteger, NSParagraphWritingDirection) {
 @property (readonly) CGFloat headIndent;
 @property (readonly) CGFloat tailIndent;
 @property (readonly) CGFloat firstLineHeadIndent;
+@property (readonly, copy) NSArray<NSTextTab *> *tabStops;
 @property (readonly) CGFloat minimumLineHeight;
 @property (readonly) CGFloat maximumLineHeight;
 @property (readonly) NSLineBreakMode lineBreakMode;
-@property (readonly) NSInteger baseWritingDirection;
+@property (readonly) NSWritingDirection baseWritingDirection;
 @property (readonly) CGFloat lineHeightMultiple;
 @property (readonly) CGFloat paragraphSpacingBefore;
 @property (readonly) float hyphenationFactor;
 @property (readonly) CGFloat defaultTabInterval;
-@property (readonly, copy) NSArray *tabStops;
 @property (readonly) BOOL allowsDefaultTighteningForTruncation;
-
+@property (readonly) float tighteningFactorForTruncation;
+@property (readonly) NSLineBreakStrategy lineBreakStrategy;
+@property (readonly) BOOL usesDefaultHyphenation;
+@property (readonly) NSInteger headerLevel;
+@property (readonly, copy) NSArray *textLists;
+@property (readonly, copy) NSArray *textBlocks;
+@property (readonly) BOOL allowsHangingPunctuation;
+@property (readonly) NSInteger listIntentOrdinal;
+@property (readonly, copy) NSString *codeBlockIntentLanguageHint;
 @end
 
 @interface NSMutableParagraphStyle : NSParagraphStyle
-
 @property (readwrite) CGFloat lineSpacing;
 @property (readwrite) CGFloat paragraphSpacing;
 @property (readwrite) NSTextAlignment alignment;
 @property (readwrite) CGFloat headIndent;
 @property (readwrite) CGFloat tailIndent;
 @property (readwrite) CGFloat firstLineHeadIndent;
+@property (readwrite, copy) NSArray<NSTextTab *> *tabStops;
 @property (readwrite) CGFloat minimumLineHeight;
 @property (readwrite) CGFloat maximumLineHeight;
 @property (readwrite) NSLineBreakMode lineBreakMode;
-@property (readwrite) NSInteger baseWritingDirection;
+@property (readwrite) NSWritingDirection baseWritingDirection;
 @property (readwrite) CGFloat lineHeightMultiple;
 @property (readwrite) CGFloat paragraphSpacingBefore;
 @property (readwrite) float hyphenationFactor;
 @property (readwrite) CGFloat defaultTabInterval;
-@property (readwrite, copy) NSArray *tabStops;
 @property (readwrite) BOOL allowsDefaultTighteningForTruncation;
-
-- (void)setParagraphStyle:(NSParagraphStyle *)obj;
-
+@property (readwrite) float tighteningFactorForTruncation;
+@property (readwrite) NSLineBreakStrategy lineBreakStrategy;
+@property (readwrite) BOOL usesDefaultHyphenation;
+@property (readwrite) NSInteger headerLevel;
+@property (readwrite, copy) NSArray *textLists;
+@property (readwrite, copy) NSArray *textBlocks;
+@property (readwrite) BOOL allowsHangingPunctuation;
+@property (readwrite) NSInteger listIntentOrdinal;
+@property (readwrite, copy) NSString *codeBlockIntentLanguageHint;
+- (void)addTabStop:(NSTextTab *)anObject;
+- (void)removeTabStop:(NSTextTab *)anObject;
+- (void)setParagraphStyle:(nullable NSParagraphStyle *)obj;
 @end
-
 NS_ASSUME_NONNULL_END
