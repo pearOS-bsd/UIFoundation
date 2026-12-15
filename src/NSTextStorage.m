@@ -108,7 +108,7 @@ static id DefaultFont(void)
     }
 }
 
-- (void)_addAttributeWithoutEditing:(NSString *)n value:(id)v range:(NSRange)r { [self doesNotRecognizeSelector:_cmd]; }
+- (void)_addAttributeWithoutEditing:(NSString *)n value:(id)v range:(NSRange)r { [self addAttribute:n value:v range:r]; }   /* a subclass with its own storage: through its primitives */
 
 - (void)fixAttributesInRange:(NSRange)r { if (r.length) [self fixFontAttributeInRange:r]; }
 
