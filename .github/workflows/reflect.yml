@@ -21,9 +21,13 @@ jobs:
           clang -fobjc-arc "-DCLASSES=$CL" -o out/ours src/NSTextList.m src/NSTextBlock.m src/NSTextTable.m src/NSTextTableBlock.m test/reflect_probe.m -framework Foundation -framework CoreGraphics
           out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
           cat out/ours.txt; echo ---; cat out/ours.err
-      - name: Diff (Apple, ours)
+      - name: Diff of the samples (must be empty)
         run: |
-          diff -u out/apple.txt out/ours.txt || echo "DIFFERENT, $(diff out/apple.txt out/ours.txt | grep -c '^[<>]') lines"
+          diff <(sed -n '/=== extra samples/,$p' out/apple.txt) <(sed -n '/=== extra samples/,$p' out/ours.txt)
+      - name: Surface of the classes (report; the layout and drawing methods are not ours yet)
+        run: |
+          diff out/apple.txt out/ours.txt | grep '^[<>]' | cut -c1-300 || true
+          echo "lines that differ: $(diff out/apple.txt out/ours.txt | grep -c '^[<>]')"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: reflect, path: out }

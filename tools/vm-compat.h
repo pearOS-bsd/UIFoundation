@@ -12,3 +12,4 @@ typedef NSInteger NSLocaleLanguageDirection;
 enum { NSLocaleLanguageDirectionUnknown = 0, NSLocaleLanguageDirectionLeftToRight = 1, NSLocaleLanguageDirectionRightToLeft = 2 };
 @interface NSLocale (VMCompat3) + (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)l; @end
 @interface NSCoder (VMCompat4) - (id)decodeObjectOfClasses:(NSSet *)c forKey:(NSString *)k; @end
+FOUNDATION_EXPORT NSString *NSStringFromProtocol(Protocol *p);

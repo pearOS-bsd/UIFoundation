@@ -5,7 +5,7 @@
 NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSUInteger, NSTextTableLayoutAlgorithm) { NSTextTableAutomaticLayoutAlgorithm = 0, NSTextTableFixedLayoutAlgorithm = 1 };
 
-@interface NSTextTable : NSTextBlock
+@interface NSTextTable : NSTextBlock <NSSecureCoding>
 @property NSUInteger numberOfColumns;
 @property NSTextTableLayoutAlgorithm layoutAlgorithm;
 @property BOOL collapsesBorders;

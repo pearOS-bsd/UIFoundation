@@ -5,7 +5,7 @@
 NS_ASSUME_NONNULL_BEGIN
 @class NSTextTable;
 
-@interface NSTextTableBlock : NSTextBlock
+@interface NSTextTableBlock : NSTextBlock <NSSecureCoding>
 - (instancetype)initWithTable:(NSTextTable *)table startingRow:(NSInteger)row rowSpan:(NSInteger)rowSpan startingColumn:(NSInteger)col columnSpan:(NSInteger)colSpan;
 @property (readonly, strong) NSTextTable *table;
 @property (readonly) NSInteger startingRow;

@@ -11,6 +11,8 @@
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
+- (instancetype)_initBlock { return [super init]; }   /* the designated initializer: subclasses whose -init raises copy through it */
+- (instancetype)init { return [self _initBlock]; }
 
 static int Slot(NSInteger layer, NSInteger edge) { return (layer == NSTextBlockPadding ? 8 : layer == NSTextBlockBorder ? 12 : 16) + (int)(edge & 3); }
 
@@ -40,7 +42,7 @@ static int Slot(NSInteger layer, NSInteger edge) { return (layer == NSTextBlockP
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    NSTextBlock *c = [[[self class] allocWithZone:zone] init];
+    NSTextBlock *c = [[[self class] allocWithZone:zone] _initBlock];
     memcpy(c->_p, _p, sizeof _p); c->_types = _types; c->_background = _background; for (int e = 0; e < 4; e++) c->_borderColors[e] = _borderColors[e];
     return c;
 }
@@ -54,7 +56,7 @@ static int Slot(NSInteger layer, NSInteger edge) { return (layer == NSTextBlockP
 
 - (instancetype)initWithCoder:(NSCoder *)c
 {
-    self = [self init];
+    self = [self _initBlock];
     if (!self) return nil;
     for (int i = 0; i < 20; i++) _p[i] = [c decodeDoubleForKey:[NSString stringWithFormat:@"NSParam%d", i]];
     _types = (uint32_t)[c decodeInt64ForKey:@"NSValueTypes"];

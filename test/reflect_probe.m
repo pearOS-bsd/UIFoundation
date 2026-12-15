@@ -26,7 +26,7 @@ static void Probe(NSString *name)
     unsigned n = 0; Protocol * __unsafe_unretained *ps = class_copyProtocolList(c, &n); NSMutableArray *pn = [NSMutableArray array]; for (unsigned i = 0; i < n; i++) { NSString *s = NSStringFromProtocol(ps[i]); if (![s hasPrefix:@"_"]) [pn addObject:s]; } free(ps);
     L(@"protocols: %@", [[pn sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "]);
     for (int meta = 0; meta < 2; meta++) { Class k = meta ? object_getClass(c) : c; Method *ms = class_copyMethodList(k, &n); NSMutableArray *names = [NSMutableArray array];
-        for (unsigned i = 0; i < n; i++) { NSString *s = NSStringFromSelector(method_getName(ms[i])); if ([s hasPrefix:@"_"] || [s hasPrefix:@"."] || [s isEqualToString:@"dealloc"]) continue; [names addObject:s]; } free(ms);
+        for (unsigned i = 0; i < n; i++) { NSString *s = NSStringFromSelector(method_getName(ms[i])); if ([s hasPrefix:@"_"] || [s hasPrefix:@"."] || [s isEqualToString:@"dealloc"] || [s isEqualToString:@"initialize"]) continue; [names addObject:s]; } free(ms);
         L(@"%@methods (%lu): %@", meta ? @"class " : @"", (unsigned long)names.count, [[names sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "]); }
     objc_property_t *pp = class_copyPropertyList(c, &n); NSMutableArray *props = [NSMutableArray array];
     for (unsigned i = 0; i < n; i++) { NSString *pnm = @(property_getName(pp[i])); if ([pnm hasPrefix:@"_"]) continue; [props addObject:pnm]; } free(pp);

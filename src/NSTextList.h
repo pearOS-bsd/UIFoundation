@@ -12,7 +12,7 @@ typedef NS_OPTIONS(NSUInteger, NSTextListOptions) {
 - (instancetype)initWithMarkerFormat:(NSTextListMarkerFormat)format options:(NSUInteger)mask startingItemNumber:(NSInteger)startingItemNumber;
 @property (readonly, copy) NSTextListMarkerFormat markerFormat;
 @property (readonly) NSTextListOptions listOptions;
-@property (readonly) NSUInteger options;
+- (NSUInteger)options;
 @property NSInteger startingItemNumber;
 @property (readonly, getter=isOrdered) BOOL ordered;
 @property (nullable, strong) id markerTextAttachment;

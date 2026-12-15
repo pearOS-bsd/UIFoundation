@@ -24,8 +24,8 @@
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    NSTextTableBlock *c = [[[self class] allocWithZone:zone] initWithTable:_table startingRow:_row rowSpan:_rowSpan startingColumn:_col columnSpan:_colSpan];
-    NSTextBlock *b = [super copyWithZone:zone]; (void)b;
+    NSTextTableBlock *c = [super copyWithZone:zone];
+    c->_table = _table; c->_row = _row; c->_rowSpan = _rowSpan; c->_col = _col; c->_colSpan = _colSpan;
     return c;
 }
 

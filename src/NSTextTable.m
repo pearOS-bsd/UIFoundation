@@ -16,13 +16,6 @@
 - (BOOL)hidesEmptyCells { return _hides; }
 - (void)setHidesEmptyCells:(BOOL)b { _hides = b; }
 
-- (id)copyWithZone:(NSZone *)zone
-{
-    NSTextTable *c = [super copyWithZone:zone];
-    c->_columns = _columns; c->_algorithm = _algorithm; c->_collapses = _collapses; c->_hides = _hides;
-    return c;
-}
-
 - (void)encodeWithCoder:(NSCoder *)c
 {
     [super encodeWithCoder:c];
