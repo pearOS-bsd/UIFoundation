@@ -1,0 +1,187 @@
+/* NSTextStorage.m -- our NSTextStorage (UIFoundation), BSD-2-Clause.
+ *
+ * What it does is taken from the observed behaviour of Apple's class (test/textstorage_probe.m, run against Apple's and against this file on a macOS runner; results in
+ * docs/development/APPLE-DECISIONS.md "NSTextStorage"):
+ *  - +alloc on NSTextStorage returns an NSConcreteTextStorage (class names, superclass chain, copy classes are visible to programs);
+ *  - the edit state is kept as a start, an end in the coordinates after the edit, and the accumulated change in length; edited:range:changeInLength: takes the range of the
+ *    characters that were replaced (the old range), the reported editedRange is {start, end - start};
+ *  - outside beginEditing/endEditing every edit runs processEditing at once; processEditing posts the will notification, calls the delegate, fixes attributes, tells the layout
+ *    managers, posts the did notification, calls the delegate, then clears the state (the location of editedRange becomes NSNotFound, its length stays).
+ */
+#import "NSTextStorage.h"
+#import <objc/runtime.h>
+#import <objc/message.h>
+
+NSNotificationName const NSTextStorageWillProcessEditingNotification = @"NSTextStorageWillProcessEditingNotification";
+NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextStorageDidProcessEditingNotification";
+
+@interface NSConcreteTextStorage : NSTextStorage
+@end
+
+@implementation NSTextStorage {
+    NSUInteger _eStart, _eEnd, _eLength;   /* the edit in progress: start, end after the edit; _eLength is what editedRange.length keeps after processEditing */
+    BOOL _eValid;
+    NSInteger _delta;
+    NSTextStorageEditActions _mask;
+    NSInteger _editCount;
+    NSMutableArray *_layoutManagers;
+    __weak id<NSTextStorageDelegate> _delegate;
+    __weak id<NSTextStorageObserving> _observer;
+    BOOL _processing;
+}
+
++ (BOOL)supportsSecureCoding { return YES; }
+
++ (instancetype)allocWithZone:(NSZone *)zone
+{
+    if (self == [NSTextStorage class]) return [NSConcreteTextStorage allocWithZone:zone];
+    return [super allocWithZone:zone];
+}
+
+- (instancetype)init { return [self initWithString:@""]; }
+
+- (id<NSTextStorageDelegate>)delegate { return _delegate; }
+- (void)setDelegate:(id<NSTextStorageDelegate>)d { _delegate = d; }
+- (id<NSTextStorageObserving>)textStorageObserver { return _observer; }
+- (void)setTextStorageObserver:(id<NSTextStorageObserving>)o { _observer = o; }
+- (BOOL)fixesAttributesLazily { return YES; }
+- (NSTextStorageEditActions)editedMask { return _mask; }
+- (NSInteger)changeInLength { return _delta; }
+- (NSRange)editedRange { return NSMakeRange(_eValid ? _eStart : NSNotFound, _eValid ? _eEnd - _eStart : _eLength); }
+- (NSArray *)layoutManagers { return _layoutManagers ? [_layoutManagers copy] : @[]; }
+
+- (void)addLayoutManager:(NSLayoutManager *)lm
+{
+    if (!_layoutManagers) _layoutManagers = [NSMutableArray array];
+    if ([_layoutManagers indexOfObjectIdenticalTo:lm] != NSNotFound) return;
+    [_layoutManagers addObject:lm];
+    if ([lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:self];
+}
+
+- (void)removeLayoutManager:(NSLayoutManager *)lm
+{
+    NSUInteger i = [_layoutManagers indexOfObjectIdenticalTo:lm];
+    if (i == NSNotFound) return;
+    [_layoutManagers removeObjectAtIndex:i];
+    if ([lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:nil];
+}
+
+- (void)beginEditing { _editCount++; }
+
+- (void)endEditing
+{
+    if (_editCount <= 0) return;
+    if (--_editCount == 0) [self processEditing];
+}
+
+- (void)edited:(NSTextStorageEditActions)mask range:(NSRange)r changeInLength:(NSInteger)delta
+{
+    _mask |= mask;
+    if (!_eValid) { _eStart = r.location; _eEnd = r.location + r.length + delta; _delta = delta; _eValid = YES; }
+    else {
+        NSUInteger end = r.location + r.length; if (_eEnd > end) end = _eEnd;
+        if (r.location < _eStart) _eStart = r.location;
+        _eEnd = end + delta; _delta += delta;
+    }
+    if (_editCount == 0) [self processEditing];
+}
+
+- (void)invalidateAttributesInRange:(NSRange)r { /* attributes are fixed when edited (see processEditing) */ }
+
+- (void)ensureAttributesAreFixedInRange:(NSRange)r { [self fixAttributesInRange:r]; }
+
+- (void)fixFontAttributeInRange:(NSRange)r
+{
+    Class font = NSClassFromString(@"NSFont");
+    if (!font) return;
+    id def = ((id (*)(id, SEL, CGFloat))objc_msgSend)((id)font, NSSelectorFromString(@"userFontOfSize:"), 0);
+    NSUInteger i = r.location, end = NSMaxRange(r);
+    while (i < end) {
+        NSRange run; id f = [self attribute:@"NSFont" atIndex:i longestEffectiveRange:&run inRange:NSMakeRange(i, end - i)];
+        if (!f && def) [super addAttribute:@"NSFont" value:def range:run];
+        i = NSMaxRange(run);
+    }
+}
+
+- (void)fixAttributesInRange:(NSRange)r { if (r.length) [self fixFontAttributeInRange:r]; }
+
+- (void)processEditing
+{
+    NSRange er = [self editedRange]; NSTextStorageEditActions m = _mask; NSInteger d = _delta;
+    NSDictionary *none = nil;
+    (void)none;
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSTextStorageWillProcessEditingNotification object:self];
+    id<NSTextStorageDelegate> dg = _delegate;
+    if ([dg respondsToSelector:@selector(textStorage:willProcessEditing:range:changeInLength:)]) [dg textStorage:self willProcessEditing:_mask range:[self editedRange] changeInLength:_delta];
+    er = [self editedRange]; m = _mask; d = _delta;
+    NSRange fix = er; if (fix.location != NSNotFound) { NSUInteger len = [self length]; if (fix.location > len) fix.length = 0, fix.location = len; else if (NSMaxRange(fix) > len) fix.length = len - fix.location; [self fixAttributesInRange:fix]; }
+    for (id lm in [_layoutManagers copy]) {
+        if ([lm respondsToSelector:@selector(processEditingForTextStorage:edited:range:changeInLength:invalidatedRange:)])
+            [(id<NSTextStorageObserving>)lm processEditingForTextStorage:self edited:m range:er changeInLength:d invalidatedRange:er];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSTextStorageDidProcessEditingNotification object:self];
+    if ([dg respondsToSelector:@selector(textStorage:didProcessEditing:range:changeInLength:)]) [dg textStorage:self didProcessEditing:_mask range:[self editedRange] changeInLength:_delta];
+    _eLength = _eValid ? _eEnd - _eStart : _eLength; _eValid = NO; _mask = 0; _delta = 0;
+}
+
+@end
+
+@implementation NSConcreteTextStorage {
+    NSMutableAttributedString *_contents;
+}
+
+- (instancetype)initWithString:(NSString *)s attributes:(NSDictionary *)a
+{
+    self = [super init];
+    if (self) _contents = [[NSMutableAttributedString alloc] initWithString:s ?: @"" attributes:a];
+    return self;
+}
+- (instancetype)initWithString:(NSString *)s { return [self initWithString:s attributes:nil]; }
+- (instancetype)initWithAttributedString:(NSAttributedString *)s
+{
+    self = [super init];
+    if (self) _contents = [s mutableCopy] ?: [[NSMutableAttributedString alloc] init];
+    return self;
+}
+- (instancetype)init { return [self initWithString:@"" attributes:nil]; }
+
+- (NSString *)string { return [_contents string]; }
+- (NSUInteger)length { return [_contents length]; }
+- (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRange *)r { return [_contents attributesAtIndex:i effectiveRange:r]; }
+
+- (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s
+{
+    NSUInteger old = [_contents length];
+    [_contents replaceCharactersInRange:r withString:s];
+    [self edited:NSTextStorageEditedCharacters range:r changeInLength:(NSInteger)[_contents length] - (NSInteger)old];
+}
+- (void)replaceCharactersInRange:(NSRange)r withAttributedString:(NSAttributedString *)s
+{
+    NSUInteger old = [_contents length];
+    [_contents replaceCharactersInRange:r withAttributedString:s];
+    [self edited:NSTextStorageEditedCharacters | NSTextStorageEditedAttributes range:r changeInLength:(NSInteger)[_contents length] - (NSInteger)old];
+}
+- (void)setAttributes:(NSDictionary *)a range:(NSRange)r
+{
+    [_contents setAttributes:a range:r];
+    if (r.length) [self edited:NSTextStorageEditedAttributes range:r changeInLength:0];
+}
+- (void)addAttribute:(NSAttributedStringKey)n value:(id)v range:(NSRange)r
+{
+    [_contents addAttribute:n value:v range:r];
+    if (r.length) [self edited:NSTextStorageEditedAttributes range:r changeInLength:0];
+}
+- (void)addAttributes:(NSDictionary *)a range:(NSRange)r
+{
+    [_contents addAttributes:a range:r];
+    if (r.length) [self edited:NSTextStorageEditedAttributes range:r changeInLength:0];
+}
+- (void)removeAttribute:(NSAttributedStringKey)n range:(NSRange)r
+{
+    [_contents removeAttribute:n range:r];
+    if (r.length) [self edited:NSTextStorageEditedAttributes range:r changeInLength:0];
+}
+
+- (Class)classForCoder { return [NSTextStorage class]; }
+
+@end

@@ -8,6 +8,17 @@
 #import "../src/NSTextStorage.h"
 #endif
 
+#ifndef APPLE_APPKIT
+/* a stand-in for the font class when our storage runs without the rest of the text system (the default font of Apple is Helvetica 12) */
+@interface NSFont : NSObject { NSString *n; CGFloat s; }
++ (instancetype)fontWithName:(NSString *)n size:(CGFloat)s;
+- (NSString *)fontName; - (CGFloat)pointSize;
+@end
+@implementation NSFont
++ (instancetype)fontWithName:(NSString *)n size:(CGFloat)s { NSFont *f = [NSFont new]; f->n = n; f->s = s; return f; }
+- (NSString *)fontName { return n; } - (CGFloat)pointSize { return s; }
+@end
+#endif
 static NSMutableString *Log;
 static void L(NSString *fmt, ...) { va_list ap; va_start(ap, fmt); NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap); [Log appendFormat:@"%@\n", s]; printf("%s\n", s.UTF8String); }
 
@@ -15,6 +26,7 @@ static void L(NSString *fmt, ...) { va_list ap; va_start(ap, fmt); NSString *s =
 @interface ProbeLM : NSObject { @public NSTextStorage *ts; NSString *tag; }
 @end
 @implementation ProbeLM
+- (BOOL)allowsOriginalFontMetricsOverride { return NO; }
 - (NSTextStorage *)textStorage { return ts; }
 - (void)setTextStorage:(NSTextStorage *)t { L(@"  lm %@ setTextStorage:%@", tag, t ? @"set" : @"nil"); ts = t; }
 - (void)replaceTextStorage:(NSTextStorage *)t { L(@"  lm %@ replaceTextStorage:", tag); ts = t; }
@@ -159,6 +171,9 @@ int main(void)
         L(@"-- attributes with a paragraph style but no font"); NSTextStorage *g = [[NSTextStorage alloc] initWithString:@"abc" attributes:@{@"NSParagraphStyle":@"notastyle"}]; L(@"attrs=%@", Attrs(g));
         L(@"== coding");
         Try(@"archive", ^{ NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:[[NSTextStorage alloc] initWithString:@"arch" attributes:@{@"k":@1}] requiringSecureCoding:NO error:NULL]; NSTextStorage *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSTextStorage class] fromData:dd error:NULL]; L(@"round trip: %@ \"%@\" attrs=%@", NSStringFromClass([back class]), back.string, Attrs(back)); });
+        Try(@"archive keys", ^{ NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:[[NSTextStorage alloc] initWithString:@"arch"] requiringSecureCoding:NO error:NULL];
+            NSDictionary *pl = [NSPropertyListSerialization propertyListWithData:dd options:0 format:NULL error:NULL]; NSArray *objs = pl[@"$objects"];
+            for (id o in objs) { if ([o isKindOfClass:[NSDictionary class]]) { if (o[@"$classname"]) L(@"archived class %@ chain %@", o[@"$classname"], o[@"$classes"]); else L(@"archived dict keys %@", [[o allKeys] sortedArrayUsingSelector:@selector(compare:)]); } else if ([o isKindOfClass:[NSString class]]) L(@"archived string %@", o); } });
         L(@"== equality");
         L(@"isEqualToAttributedString: %d  isEqual vs plain attributed: %d", [[[NSTextStorage alloc] initWithString:@"x"] isEqualToAttributedString:[[NSAttributedString alloc] initWithString:@"x"]], [[[NSTextStorage alloc] initWithString:@"x"] isEqual:[[NSAttributedString alloc] initWithString:@"x"]]);
     }
