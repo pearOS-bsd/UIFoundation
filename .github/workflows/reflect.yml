@@ -12,13 +12,13 @@ jobs:
         run: |
           mkdir -p out
           CL='@"NSTextList", @"NSTextBlock", @"NSTextTable", @"NSTextTableBlock"'
-          clang -fobjc-arc -DAPPLE_APPKIT "-DCLASSES=$CL" -o out/apple test/reflect_probe.m -framework AppKit -framework Foundation
+          clang -fobjc-arc -DAPPLE_APPKIT -DSAMPLES "-DCLASSES=$CL" -o out/apple test/reflect_probe.m -framework AppKit -framework Foundation
           out/apple > out/apple.txt 2> out/apple.err || echo "apple exit $?"
           cat out/apple.txt; echo ---; cat out/apple.err
       - name: The same program against ours
         run: |
           CL='@"NSTextList", @"NSTextBlock", @"NSTextTable", @"NSTextTableBlock"'
-          clang -fobjc-arc "-DCLASSES=$CL" -o out/ours src/NSTextList.m src/NSTextBlock.m src/NSTextTable.m src/NSTextTableBlock.m test/reflect_probe.m -framework Foundation -framework CoreGraphics
+          clang -fobjc-arc -DSAMPLES "-DCLASSES=$CL" -o out/ours src/NSTextList.m src/NSTextBlock.m src/NSTextTable.m src/NSTextTableBlock.m test/reflect_probe.m -framework Foundation -framework CoreGraphics
           out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
           cat out/ours.txt; echo ---; cat out/ours.err
       - name: Diff of the samples (must be empty)

@@ -5,7 +5,7 @@
 #import <objc/runtime.h>
 #ifdef APPLE_APPKIT
 #import <AppKit/AppKit.h>
-#else
+#elif defined(SAMPLES)
 #import "../src/NSTextList.h"
 #import "../src/NSTextBlock.h"
 #import "../src/NSTextTable.h"
@@ -59,6 +59,7 @@ static void Probe(NSString *name)
 }
 
 
+#ifdef SAMPLES
 static NSString *Keys(id o)
 {
     NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:o requiringSecureCoding:NO error:NULL]; NSDictionary *pl = [NSPropertyListSerialization propertyListWithData:dd options:0 format:NULL error:NULL]; NSMutableArray *lines = [NSMutableArray array];
@@ -94,13 +95,16 @@ static void Extra(void)
         L(@"table block: row=%ld/%ld col=%ld/%ld table same=%d", (long)[bl startingRow], (long)[bl rowSpan], (long)[bl startingColumn], (long)[bl columnSpan], [bl table] == t); L(@"archive table block: %@", Keys(bl));
         id cp = [bl copy]; L(@"copy: %@ row=%ld table same=%d", NSStringFromClass([cp class]), (long)[cp startingRow], [cp table] == t); }
 }
+#endif
 
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         for (NSString *n in @[CLASSES]) Probe(n);
+#ifdef SAMPLES
         @try { Extra(); } @catch (NSException *e) { L(@"extra raised %@ %@", e.name, e.reason); }
+#endif
     }
     return 0;
 }

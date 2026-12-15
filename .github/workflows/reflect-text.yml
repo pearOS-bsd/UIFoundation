@@ -1,0 +1,33 @@
+name: reflect-text
+on:
+  push:
+    paths: ['src/NSTextContainer.*', 'src/NSStringDrawingContext.*', 'src/NSTextAttachment.*', 'test/reflect_probe.m', '.github/workflows/reflect-text.yml']
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: The program against Apple's classes
+        run: |
+          mkdir -p out
+          CL='@"NSTextContainer", @"NSStringDrawingContext", @"NSTextAttachment"'
+          clang -fobjc-arc -DAPPLE_APPKIT "-DCLASSES=$CL" -o out/apple test/reflect_probe.m -framework AppKit -framework Foundation
+          out/apple > out/apple.txt 2> out/apple.err || echo "apple exit $?"
+          cat out/apple.txt; echo ---; cat out/apple.err
+      - name: The same program against ours
+        run: |
+          CL='@"NSTextContainer", @"NSStringDrawingContext", @"NSTextAttachment"'
+          clang -fobjc-arc "-DCLASSES=$CL" -o out/ours src/NSTextContainer.m src/NSStringDrawingContext.m src/NSTextAttachment.m test/reflect_probe.m -framework Foundation -framework CoreGraphics
+          out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
+          cat out/ours.txt; echo ---; cat out/ours.err
+      - name: Diff of the samples (must be empty)
+        run: |
+          diff <(sed -n '/=== extra samples/,$p' out/apple.txt) <(sed -n '/=== extra samples/,$p' out/ours.txt)
+      - name: Surface of the classes (report; the layout and drawing methods are not ours yet)
+        run: |
+          diff out/apple.txt out/ours.txt | grep '^[<>]' | cut -c1-300 || true
+          echo "lines that differ: $(diff out/apple.txt out/ours.txt | grep -c '^[<>]')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reflect-text, path: out }
