@@ -1,0 +1,26 @@
+name: paragraphstyle
+on:
+  push:
+    paths: ['src/NSParagraphStyle.*', 'src/NSTextTab.*', 'test/paragraphstyle_*', '.github/workflows/paragraphstyle.yml']
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: The program against Apple's classes
+        run: |
+          mkdir -p out
+          clang -fobjc-arc -DAPPLE_APPKIT -o out/apple test/paragraphstyle_probe.m -framework AppKit -framework Foundation
+          out/apple > out/apple.txt 2> out/apple.err || echo "apple exit $?"
+          cat out/apple.txt; echo ---; cat out/apple.err
+      - name: The same program against ours
+        run: |
+          clang -fobjc-arc -o out/ours src/NSParagraphStyle.m src/NSTextTab.m test/paragraphstyle_probe.m -framework Foundation
+          out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
+          cat out/ours.txt; echo ---; cat out/ours.err
+      - name: Diff (Apple, ours)
+        run: diff -u out/apple.txt out/ours.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: paragraphstyle, path: out }
