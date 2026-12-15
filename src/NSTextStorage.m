@@ -53,8 +53,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
 - (void)addLayoutManager:(NSLayoutManager *)lm
 {
     if (!_layoutManagers) _layoutManagers = [NSMutableArray array];
-    if ([_layoutManagers indexOfObjectIdenticalTo:lm] != NSNotFound) return;
-    [_layoutManagers addObject:lm];
+    [_layoutManagers addObject:lm];   /* Apple's does not look for a duplicate */
     if ([lm respondsToSelector:@selector(setTextStorage:)]) [(id)lm setTextStorage:self];
 }
 
@@ -83,30 +82,39 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
         if (r.location < _eStart) _eStart = r.location;
         _eEnd = end + delta; _delta += delta;
     }
-    if (_editCount == 0) [self processEditing];
+    if (_editCount == 0 && !_processing) [self processEditing];
 }
 
 - (void)invalidateAttributesInRange:(NSRange)r { /* attributes are fixed when edited (see processEditing) */ }
 
 - (void)ensureAttributesAreFixedInRange:(NSRange)r { [self fixAttributesInRange:r]; }
 
-- (void)fixFontAttributeInRange:(NSRange)r
+/* the font of Apple's default text attributes: Helvetica 12 */
+static id DefaultFont(void)
 {
     Class font = NSClassFromString(@"NSFont");
-    if (!font) return;
-    id def = ((id (*)(id, SEL, CGFloat))objc_msgSend)((id)font, NSSelectorFromString(@"userFontOfSize:"), 0);
+    if (!font) return nil;
+    return ((id (*)(id, SEL, id, CGFloat))objc_msgSend)((id)font, NSSelectorFromString(@"fontWithName:size:"), @"Helvetica", 12.0);
+}
+
+- (void)fixFontAttributeInRange:(NSRange)r
+{
+    id def = DefaultFont();
     NSUInteger i = r.location, end = NSMaxRange(r);
     while (i < end) {
         NSRange run; id f = [self attribute:@"NSFont" atIndex:i longestEffectiveRange:&run inRange:NSMakeRange(i, end - i)];
-        if (!f && def) [super addAttribute:@"NSFont" value:def range:run];
+        if (!f && def) [self _addAttributeWithoutEditing:@"NSFont" value:def range:run];
         i = NSMaxRange(run);
     }
 }
+
+- (void)_addAttributeWithoutEditing:(NSString *)n value:(id)v range:(NSRange)r { [self doesNotRecognizeSelector:_cmd]; }
 
 - (void)fixAttributesInRange:(NSRange)r { if (r.length) [self fixFontAttributeInRange:r]; }
 
 - (void)processEditing
 {
+    _processing = YES;
     NSRange er = [self editedRange]; NSTextStorageEditActions m = _mask; NSInteger d = _delta;
     NSDictionary *none = nil;
     (void)none;
@@ -122,6 +130,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     [[NSNotificationCenter defaultCenter] postNotificationName:NSTextStorageDidProcessEditingNotification object:self];
     if ([dg respondsToSelector:@selector(textStorage:didProcessEditing:range:changeInLength:)]) [dg textStorage:self didProcessEditing:_mask range:[self editedRange] changeInLength:_delta];
     _eLength = _eValid ? _eEnd - _eStart : _eLength; _eValid = NO; _mask = 0; _delta = 0;
+    _processing = NO;
 }
 
 @end
@@ -147,7 +156,27 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
 
 - (NSString *)string { return [_contents string]; }
 - (NSUInteger)length { return [_contents length]; }
-- (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRange *)r { return [_contents attributesAtIndex:i effectiveRange:r]; }
+- (void)_addAttributeWithoutEditing:(NSString *)n value:(id)v range:(NSRange)r { [_contents addAttribute:n value:v range:r]; }
+
+/* attributes are fixed when they are read (fixesAttributesLazily) */
+- (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRange *)r
+{
+    NSRange run; NSDictionary *a = [_contents attributesAtIndex:i effectiveRange:&run];
+    if (!a[@"NSFont"] && DefaultFont()) { [self fixFontAttributeInRange:run]; a = [_contents attributesAtIndex:i effectiveRange:&run]; }
+    if (r) *r = run;
+    return a;
+}
+- (NSDictionary *)attributesAtIndex:(NSUInteger)i longestEffectiveRange:(NSRange *)r inRange:(NSRange)lim
+{
+    [self fixFontAttributeInRange:lim];
+    return [_contents attributesAtIndex:i longestEffectiveRange:r inRange:lim];
+}
+- (id)attribute:(NSAttributedStringKey)n atIndex:(NSUInteger)i effectiveRange:(NSRange *)r { return [[self attributesAtIndex:i effectiveRange:r] objectForKey:n]; }
+- (id)attribute:(NSAttributedStringKey)n atIndex:(NSUInteger)i longestEffectiveRange:(NSRange *)r inRange:(NSRange)lim
+{
+    [self fixFontAttributeInRange:lim];
+    return [_contents attribute:n atIndex:i longestEffectiveRange:r inRange:lim];
+}
 
 - (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s
 {
