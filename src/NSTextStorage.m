@@ -28,7 +28,11 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
     __weak id<NSTextStorageDelegate> _delegate;
     __weak id<NSTextStorageObserving> _observer;
     BOOL _processing;
+    BOOL _fixing;
 }
+
+- (BOOL)_attributeFixingInProgress { return _fixing; }
+- (void)_setAttributeFixingInProgress:(BOOL)f { _fixing = f; }
 
 + (BOOL)supportsSecureCoding { return YES; }
 
@@ -100,12 +104,15 @@ static id DefaultFont(void)
 - (void)fixFontAttributeInRange:(NSRange)r
 {
     id def = DefaultFont();
+    if (!def || _fixing) return;
+    _fixing = YES;
     NSUInteger i = r.location, end = NSMaxRange(r);
     while (i < end) {
         NSRange run; id f = [self attribute:@"NSFont" atIndex:i longestEffectiveRange:&run inRange:NSMakeRange(i, end - i)];
         if (!f && def) [self _addAttributeWithoutEditing:@"NSFont" value:def range:run];
         i = NSMaxRange(run);
     }
+    _fixing = NO;
 }
 
 - (void)_addAttributeWithoutEditing:(NSString *)n value:(id)v range:(NSRange)r { [self addAttribute:n value:v range:r]; }   /* a subclass with its own storage: through its primitives */
@@ -177,19 +184,19 @@ static id DefaultFont(void)
 - (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRange *)r
 {
     NSRange run; NSDictionary *a = [_contents attributesAtIndex:i effectiveRange:&run];
-    if (!a[@"NSFont"] && DefaultFont()) { [self fixFontAttributeInRange:run]; a = [_contents attributesAtIndex:i effectiveRange:&run]; }
+    if (!a[@"NSFont"] && ![self _attributeFixingInProgress] && DefaultFont()) { [self fixFontAttributeInRange:run]; a = [_contents attributesAtIndex:i effectiveRange:&run]; }
     if (r) *r = run;
     return a;
 }
 - (NSDictionary *)attributesAtIndex:(NSUInteger)i longestEffectiveRange:(NSRange *)r inRange:(NSRange)lim
 {
-    [self fixFontAttributeInRange:lim];
+    if (![self _attributeFixingInProgress]) [self fixFontAttributeInRange:lim];
     return [_contents attributesAtIndex:i longestEffectiveRange:r inRange:lim];
 }
 - (id)attribute:(NSAttributedStringKey)n atIndex:(NSUInteger)i effectiveRange:(NSRange *)r { return [[self attributesAtIndex:i effectiveRange:r] objectForKey:n]; }
 - (id)attribute:(NSAttributedStringKey)n atIndex:(NSUInteger)i longestEffectiveRange:(NSRange *)r inRange:(NSRange)lim
 {
-    [self fixFontAttributeInRange:lim];
+    if (![self _attributeFixingInProgress]) [self fixFontAttributeInRange:lim];
     return [_contents attribute:n atIndex:i longestEffectiveRange:r inRange:lim];
 }
 
