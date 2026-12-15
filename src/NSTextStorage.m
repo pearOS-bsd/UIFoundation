@@ -41,6 +41,7 @@ NSNotificationName const NSTextStorageDidProcessEditingNotification = @"NSTextSt
 - (void)_setAttributeFixingInProgress:(BOOL)f { _fixing = f; }
 
 + (BOOL)supportsSecureCoding { return YES; }
+- (Class)classForCoder { return [NSTextStorage class]; }
 
 + (instancetype)allocWithZone:(NSZone *)zone
 {
