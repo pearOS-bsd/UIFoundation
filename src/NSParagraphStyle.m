@@ -127,7 +127,7 @@ static NSString *DirectionName(NSWritingDirection d) { return d == NSWritingDire
     return _alignment == o->_alignment && _lineBreakMode == o->_lineBreakMode && _lineSpacing == o->_lineSpacing && _paragraphSpacing == o->_paragraphSpacing && _headIndent == o->_headIndent
         && _tailIndent == o->_tailIndent && _firstLineHeadIndent == o->_firstLineHeadIndent && _minimumLineHeight == o->_minimumLineHeight && _maximumLineHeight == o->_maximumLineHeight
         && _lineHeightMultiple == o->_lineHeightMultiple && _paragraphSpacingBefore == o->_paragraphSpacingBefore && _defaultTabInterval == o->_defaultTabInterval
-        && _hyphenationFactor == o->_hyphenationFactor && _tighteningFactor == o->_tighteningFactor && _direction == o->_direction && _lineBreakStrategy == o->_lineBreakStrategy
+        && _hyphenationFactor == o->_hyphenationFactor && _tightens == o->_tightens && _tighteningFactor == o->_tighteningFactor && _direction == o->_direction && _lineBreakStrategy == o->_lineBreakStrategy
         && _usesDefaultHyphenation == o->_usesDefaultHyphenation && _headerLevel == o->_headerLevel && _listIntentOrdinal == o->_listIntentOrdinal
         && [[self tabStops] isEqual:[o tabStops]] && [[self textLists] isEqual:[o textLists]] && [[self textBlocks] isEqual:[o textBlocks]];
 }
@@ -159,7 +159,7 @@ static NSString *DirectionName(NSWritingDirection d) { return d == NSWritingDire
     if (_paragraphSpacing) [c encodeDouble:_paragraphSpacing forKey:@"NSParagraphSpacing"];
     if (_paragraphSpacingBefore) [c encodeDouble:_paragraphSpacingBefore forKey:@"NSParagraphSpacingBefore"];
     if (_tailIndent) [c encodeDouble:_tailIndent forKey:@"NSTailIndent"];
-    if ([self tabStops].count) [c encodeObject:[self tabStops] forKey:@"NSTabStops"];
+    [c encodeObject:[self tabStops] forKey:@"NSTabStops"];
     if (_direction + 1) [c encodeInteger:_direction + 1 forKey:@"NSWritingDirection"];
     if (_lineBreakStrategy) [c encodeInteger:_lineBreakStrategy forKey:@"NSLineBreakStrategy"];
     if (_tighteningFactor) [c encodeFloat:_tighteningFactor forKey:@"NSTighteningFactorForTruncation"];

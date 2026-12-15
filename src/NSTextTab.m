@@ -50,25 +50,29 @@
 
 - (NSString *)description
 {
-    const char *letter = "L";
-    switch (_alignment) { case NSTextAlignmentRight: letter = "R"; break; case NSTextAlignmentCenter: letter = "C"; break; case NSTextAlignmentNatural: letter = "D"; break; default: break; }
+    const char *letter = "?";
+    switch (_alignment) { case NSTextAlignmentLeft: letter = "L"; break; case NSTextAlignmentRight: letter = "R"; break; case NSTextAlignmentCenter: letter = "C"; break; case NSTextAlignmentJustified: letter = "J"; break; case NSTextAlignmentNatural: letter = "N"; break; default: break; }
     NSString *o = _options.count ? [_options description] : @"";
     return [NSString stringWithFormat:@"%g%s%@", _location, letter, o];
 }
 
 - (void)encodeWithCoder:(NSCoder *)c
 {
-    [c encodeDouble:_location forKey:@"NSLocation"];
-    [c encodeInteger:_alignment forKey:@"NSTextAlignment"];
-    [c encodeInteger:_alignment == NSTextAlignmentRight ? 1 : _alignment == NSTextAlignmentCenter ? 2 : _alignment == NSTextAlignmentNatural ? 3 : 0 forKey:@"NSType"];
-    [c encodeObject:_options forKey:@"NSTabOptions"];
+    /* archived with the old numbers of the alignment (right 1, center 2); zero values and empty options are left out */
+    NSInteger al = _alignment == NSTextAlignmentRight ? 1 : _alignment == NSTextAlignmentCenter ? 2 : _alignment;
+    NSInteger type = _alignment == NSTextAlignmentRight ? 1 : _alignment == NSTextAlignmentCenter ? 2 : _alignment == NSTextAlignmentNatural ? 3 : 0;
+    if (_location) [c encodeDouble:_location forKey:@"NSLocation"];
+    if (al) [c encodeInteger:al forKey:@"NSTextAlignment"];
+    if (type) [c encodeInteger:type forKey:@"NSType"];
+    if (_options.count) [c encodeObject:_options forKey:@"NSTabOptions"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     NSSet *classes = [NSSet setWithObjects:[NSDictionary class], [NSString class], [NSCharacterSet class], [NSNumber class], nil];
     NSDictionary *opts = [c decodeObjectOfClasses:classes forKey:@"NSTabOptions"];
-    NSTextAlignment al = [c containsValueForKey:@"NSTextAlignment"] ? (NSTextAlignment)[c decodeIntegerForKey:@"NSTextAlignment"] : NSTextAlignmentLeft;
+    NSInteger a = [c decodeIntegerForKey:@"NSTextAlignment"];
+    NSTextAlignment al = a == 1 ? NSTextAlignmentRight : a == 2 ? NSTextAlignmentCenter : (NSTextAlignment)a;
     return [self initWithTextAlignment:al location:[c decodeDoubleForKey:@"NSLocation"] options:opts ?: @{}];
 }
 @end
