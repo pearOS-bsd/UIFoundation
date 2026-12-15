@@ -1,0 +1,18 @@
+name: textstorage
+on:
+  push:
+    paths: ['src/NSTextStorage.*', 'test/textstorage_*', 'tools/textstorage-*', '.github/workflows/textstorage.yml']
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The program against Apple's NSTextStorage
+        run: |
+          mkdir -p out
+          clang -fobjc-arc -DAPPLE_APPKIT -o out/apple test/textstorage_probe.m -framework AppKit -framework Foundation
+          out/apple > out/apple.txt 2> out/apple.err || echo "apple exit $?"
+          cat out/apple.txt; echo ---; cat out/apple.err
+      - uses: actions/upload-artifact@v4
+        with: { name: textstorage-apple, path: out }

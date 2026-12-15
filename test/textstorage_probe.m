@@ -1,0 +1,137 @@
+/* The same program against Apple's NSTextStorage (-DAPPLE_APPKIT, linked with AppKit) and ours (src/NSTextStorage.m, Foundation only).
+ * It prints what the program can see: classes, the order and arguments of delegate calls, notifications and layout manager calls, the edited state, attributes after fixing, exceptions.  No pointers, so the two outputs can be diffed. */
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#ifdef APPLE_APPKIT
+#import <AppKit/AppKit.h>
+#else
+#import "../src/NSTextStorage.h"
+#endif
+
+static NSMutableString *Log;
+static void L(NSString *fmt, ...) { va_list ap; va_start(ap, fmt); NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap); [Log appendFormat:@"%@\n", s]; printf("%s\n", s.UTF8String); }
+
+/* a layout manager of our own: both implementations talk to anything that answers the NSTextStorageObserving-like calls of a layout manager */
+@interface ProbeLM : NSObject { @public NSTextStorage *ts; NSString *tag; }
+@end
+@implementation ProbeLM
+- (NSTextStorage *)textStorage { return ts; }
+- (void)setTextStorage:(NSTextStorage *)t { L(@"  lm %@ setTextStorage:%@", tag, t ? @"set" : @"nil"); ts = t; }
+- (void)replaceTextStorage:(NSTextStorage *)t { L(@"  lm %@ replaceTextStorage:", tag); ts = t; }
+- (void)processEditingForTextStorage:(NSTextStorage *)t edited:(NSUInteger)mask range:(NSRange)r changeInLength:(NSInteger)d invalidatedRange:(NSRange)inv
+{ L(@"  lm %@ processEditing mask=%lu range=%@ delta=%ld invalidated=%@", tag, (unsigned long)mask, NSStringFromRange(r), (long)d, NSStringFromRange(inv)); }
+@end
+
+@interface Del : NSObject <NSTextStorageDelegate> { @public int mode; }
+@end
+@implementation Del
+- (void)textStorage:(NSTextStorage *)ts willProcessEditing:(NSTextStorageEditActions)m range:(NSRange)r changeInLength:(NSInteger)d
+{ L(@"  delegate will mask=%lu range=%@ delta=%ld | ts editedMask=%lu editedRange=%@ change=%ld", (unsigned long)m, NSStringFromRange(r), (long)d, (unsigned long)ts.editedMask, NSStringFromRange(ts.editedRange), (long)ts.changeInLength);
+  if (mode == 1) { [ts addAttribute:@"fromDelegate" value:@1 range:NSMakeRange(0, 1)]; L(@"  delegate added attribute: editedMask=%lu editedRange=%@", (unsigned long)ts.editedMask, NSStringFromRange(ts.editedRange)); }
+  if (mode == 2) { [ts replaceCharactersInRange:NSMakeRange(0, 0) withString:@">"]; L(@"  delegate inserted: editedMask=%lu editedRange=%@ change=%ld", (unsigned long)ts.editedMask, NSStringFromRange(ts.editedRange), (long)ts.changeInLength); }
+}
+- (void)textStorage:(NSTextStorage *)ts didProcessEditing:(NSTextStorageEditActions)m range:(NSRange)r changeInLength:(NSInteger)d
+{ L(@"  delegate did mask=%lu range=%@ delta=%ld | ts editedMask=%lu editedRange=%@ change=%ld", (unsigned long)m, NSStringFromRange(r), (long)d, (unsigned long)ts.editedMask, NSStringFromRange(ts.editedRange), (long)ts.changeInLength); }
+@end
+
+static NSString *Attrs(NSTextStorage *ts) {
+    NSMutableString *o = [NSMutableString string]; NSUInteger i = 0;
+    while (i < ts.length) { NSRange r; NSDictionary *a = [ts attributesAtIndex:i effectiveRange:&r];
+        NSArray *k = [[a allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        [o appendFormat:@"%@%@", NSStringFromRange(r), k]; i = NSMaxRange(r); }
+    return [o stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+}
+static void State(NSString *what, NSTextStorage *ts) { L(@"%@ -> \"%@\" len=%lu attrs=%@ | editedMask=%lu editedRange=%@ change=%ld", what, ts.string, (unsigned long)ts.length, Attrs(ts), (unsigned long)ts.editedMask, NSStringFromRange(ts.editedRange), (long)ts.changeInLength); }
+static void Try(NSString *what, void (^b)(void)) { @try { b(); } @catch (NSException *e) { L(@"%@ raised %@ : %@", what, e.name, e.reason); } }
+
+int main(void)
+{
+    @autoreleasepool {
+        Log = [NSMutableString string];
+        L(@"== classes");
+        NSTextStorage *a = [[NSTextStorage alloc] init];
+        L(@"class of alloc/init: %@ | super chain: %@ > %@ > %@", NSStringFromClass([a class]), NSStringFromClass(class_getSuperclass([a class])), NSStringFromClass(class_getSuperclass(class_getSuperclass([a class]))), NSStringFromClass(class_getSuperclass(class_getSuperclass(class_getSuperclass([a class])))));
+        L(@"NSTextStorage superclass: %@ ; kind of NSMutableAttributedString: %d ; conforms NSSecureCoding: %d ; supportsSecureCoding: %d", NSStringFromClass([NSTextStorage superclass]), [a isKindOfClass:[NSMutableAttributedString class]], [a conformsToProtocol:@protocol(NSSecureCoding)], (int)[NSTextStorage supportsSecureCoding]);
+        L(@"new: %@ ; initWithString: %@ ; initWithString:attributes: %@ ; initWithAttributedString: %@", NSStringFromClass([[NSTextStorage new] class]), NSStringFromClass([[[NSTextStorage alloc] initWithString:@"x"] class]), NSStringFromClass([[[NSTextStorage alloc] initWithString:@"x" attributes:@{@"k":@1}] class]), NSStringFromClass([[[NSTextStorage alloc] initWithAttributedString:[[NSAttributedString alloc] initWithString:@"x"]] class]));
+        L(@"empty: len=%lu string=\"%@\" editedMask=%lu editedRange=%@ change=%ld delegate=%@ layoutManagers=%lu fixesAttributesLazily=%d", (unsigned long)a.length, a.string, (unsigned long)a.editedMask, NSStringFromRange(a.editedRange), (long)a.changeInLength, a.delegate, (unsigned long)a.layoutManagers.count, (int)a.fixesAttributesLazily);
+        L(@"constants: attrs=%lu chars=%lu will=%@ did=%@", (unsigned long)NSTextStorageEditedAttributes, (unsigned long)NSTextStorageEditedCharacters, NSTextStorageWillProcessEditingNotification, NSTextStorageDidProcessEditingNotification);
+        L(@"copy: %@ mutableCopy: %@", NSStringFromClass([[[NSTextStorage alloc] initWithString:@"x"] copy] class]), NSStringFromClass([[[NSTextStorage alloc] initWithString:@"x"] mutableCopy] class]);
+        L(@"substring class: %@ ; attributedSubstring is NSTextStorage: %d", NSStringFromClass([[[[NSTextStorage alloc] initWithString:@"hello"] attributedSubstringFromRange:NSMakeRange(1, 2)] class]), [[[[NSTextStorage alloc] initWithString:@"hello"] attributedSubstringFromRange:NSMakeRange(1, 2)] isKindOfClass:[NSTextStorage class]]);
+
+        L(@"== notifications and delegate, outside an editing group");
+        NSTextStorage *ts = [[NSTextStorage alloc] initWithString:@"hello world"];
+        Del *d = [Del new]; ts.delegate = d;
+        L(@"delegate set: %d", ts.delegate == d);
+        NSMutableArray *notes = [NSMutableArray array];
+        id o1 = [[NSNotificationCenter defaultCenter] addObserverForName:NSTextStorageWillProcessEditingNotification object:ts queue:nil usingBlock:^(NSNotification *n) { L(@"  notification will (object is storage: %d) userInfo=%@", n.object == ts, n.userInfo); }];
+        id o2 = [[NSNotificationCenter defaultCenter] addObserverForName:NSTextStorageDidProcessEditingNotification object:ts queue:nil usingBlock:^(NSNotification *n) { L(@"  notification did (object is storage: %d) userInfo=%@", n.object == ts, n.userInfo); }];
+        (void)notes;
+        L(@"-- replaceCharactersInRange:withString: (6,5) \"there\""); [ts replaceCharactersInRange:NSMakeRange(6, 5) withString:@"there"]; State(@"after", ts);
+        L(@"-- replace (0,0) \"oh \""); [ts replaceCharactersInRange:NSMakeRange(0, 0) withString:@"oh "]; State(@"after", ts);
+        L(@"-- delete (0,3)"); [ts deleteCharactersInRange:NSMakeRange(0, 3)]; State(@"after", ts);
+        L(@"-- addAttribute k (0,5)"); [ts addAttribute:@"k" value:@1 range:NSMakeRange(0, 5)]; State(@"after", ts);
+        L(@"-- addAttributes (2,3)"); [ts addAttributes:@{@"j":@2} range:NSMakeRange(2, 3)]; State(@"after", ts);
+        L(@"-- removeAttribute k (0,2)"); [ts removeAttribute:@"k" range:NSMakeRange(0, 2)]; State(@"after", ts);
+        L(@"-- setAttributes (1,2)"); [ts setAttributes:@{@"z":@3} range:NSMakeRange(1, 2)]; State(@"after", ts);
+        L(@"-- replaceCharactersInRange:withAttributedString:"); [ts replaceCharactersInRange:NSMakeRange(0, 1) withAttributedString:[[NSAttributedString alloc] initWithString:@"HH" attributes:@{@"q":@4}]]; State(@"after", ts);
+        L(@"-- appendAttributedString"); [ts appendAttributedString:[[NSAttributedString alloc] initWithString:@"!"]]; State(@"after", ts);
+        L(@"-- insertAttributedString at 0"); [ts insertAttributedString:[[NSAttributedString alloc] initWithString:@"<"] atIndex:0]; State(@"after", ts);
+        L(@"-- setAttributedString"); [ts setAttributedString:[[NSAttributedString alloc] initWithString:@"fresh" attributes:@{@"s":@5}]]; State(@"after", ts);
+        L(@"-- mutableString replace"); [[ts mutableString] appendString:@"?"]; State(@"after", ts);
+        L(@"-- setAttributes with the same values"); [ts setAttributes:@{@"s":@5} range:NSMakeRange(0, 5)]; State(@"after", ts);
+        L(@"-- replace with the same string"); [ts replaceCharactersInRange:NSMakeRange(0, 5) withString:@"fresh"]; State(@"after", ts);
+        L(@"-- zero-length attribute change"); [ts addAttribute:@"e" value:@1 range:NSMakeRange(2, 0)]; State(@"after", ts);
+
+        L(@"== beginEditing / endEditing");
+        [ts setAttributedString:[[NSAttributedString alloc] initWithString:@"0123456789"]];
+        L(@"-- one group: replace (2,2) \"ab\" then (8,1) \"XYZ\" then attribute (0,3)");
+        [ts beginEditing];
+        L(@"  inside: editedMask=%lu", (unsigned long)ts.editedMask);
+        [ts replaceCharactersInRange:NSMakeRange(2, 2) withString:@"ab"]; State(@"  step1", ts);
+        [ts replaceCharactersInRange:NSMakeRange(8, 1) withString:@"XYZ"]; State(@"  step2", ts);
+        [ts addAttribute:@"g" value:@1 range:NSMakeRange(0, 3)]; State(@"  step3", ts);
+        [ts endEditing]; State(@"after endEditing", ts);
+        L(@"-- nested groups");
+        [ts beginEditing]; [ts beginEditing]; [ts replaceCharactersInRange:NSMakeRange(0, 1) withString:@"n"]; [ts endEditing]; L(@"  after inner end"); [ts endEditing]; State(@"after outer end", ts);
+        L(@"-- unbalanced endEditing"); Try(@"endEditing", ^{ [ts endEditing]; }); State(@"after", ts);
+        L(@"-- edited:range:changeInLength: by hand, no group"); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(1, 2) changeInLength:0]; State(@"after", ts);
+        L(@"-- edited:range:changeInLength: in group x2"); [ts beginEditing]; [ts edited:NSTextStorageEditedAttributes range:NSMakeRange(4, 3) changeInLength:0]; State(@"  a", ts); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(2, 5) changeInLength:-2]; State(@"  b", ts); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(20, 1) changeInLength:1]; State(@"  c", ts); [ts endEditing];
+        L(@"-- processEditing directly"); [ts processEditing]; State(@"after", ts);
+        L(@"-- ranges out of bounds"); Try(@"replace", ^{ [ts replaceCharactersInRange:NSMakeRange(100, 1) withString:@"x"]; }); Try(@"attributes", ^{ (void)[ts attributesAtIndex:1000 effectiveRange:NULL]; }); Try(@"addAttribute", ^{ [ts addAttribute:@"k" value:@1 range:NSMakeRange(100, 1)]; }); State(@"after", ts);
+        Try(@"nil string", ^{ [ts replaceCharactersInRange:NSMakeRange(0, 0) withString:nil]; });
+
+        L(@"== delegate that edits during willProcess");
+        [ts setAttributedString:[[NSAttributedString alloc] initWithString:@"abc"]];
+        d->mode = 1; L(@"-- mode attribute"); [ts replaceCharactersInRange:NSMakeRange(1, 1) withString:@"BB"]; State(@"after", ts);
+        d->mode = 2; L(@"-- mode insert"); [ts addAttribute:@"w" value:@1 range:NSMakeRange(0, 2)]; State(@"after", ts);
+        d->mode = 0;
+        [[NSNotificationCenter defaultCenter] removeObserver:o1]; [[NSNotificationCenter defaultCenter] removeObserver:o2];
+        ts.delegate = nil; L(@"delegate cleared: %d", ts.delegate == nil);
+
+        L(@"== layout managers");
+        [ts setAttributedString:[[NSAttributedString alloc] initWithString:@"abcdef"]];
+        ProbeLM *m1 = [ProbeLM new]; m1->tag = @"m1"; ProbeLM *m2 = [ProbeLM new]; m2->tag = @"m2";
+        L(@"-- add m1"); Try(@"add", ^{ [ts addLayoutManager:m1]; }); L(@"count=%lu m1.textStorage is ts: %d", (unsigned long)ts.layoutManagers.count, m1->ts == ts);
+        L(@"-- add m1 again"); Try(@"add", ^{ [ts addLayoutManager:m1]; }); L(@"count=%lu", (unsigned long)ts.layoutManagers.count);
+        L(@"-- add m2"); Try(@"add", ^{ [ts addLayoutManager:m2]; }); L(@"count=%lu order=%@", (unsigned long)ts.layoutManagers.count, [[ts.layoutManagers valueForKey:@"tag"] componentsJoinedByString:@","]);
+        L(@"-- edit"); [ts replaceCharactersInRange:NSMakeRange(2, 2) withString:@"XXXX"]; State(@"after", ts);
+        L(@"-- attribute edit"); [ts addAttribute:@"k" value:@1 range:NSMakeRange(0, 6)]; State(@"after", ts);
+        L(@"-- group edit"); [ts beginEditing]; [ts replaceCharactersInRange:NSMakeRange(0, 1) withString:@"-"]; [ts replaceCharactersInRange:NSMakeRange(5, 2) withString:@""]; [ts endEditing];
+        L(@"-- remove m1"); Try(@"remove", ^{ [ts removeLayoutManager:m1]; }); L(@"count=%lu m1.textStorage is nil: %d", (unsigned long)ts.layoutManagers.count, m1->ts == nil);
+        L(@"-- edit"); [ts replaceCharactersInRange:NSMakeRange(0, 1) withString:@"+"];
+        L(@"-- remove m1 again"); Try(@"remove", ^{ [ts removeLayoutManager:m1]; }); L(@"count=%lu", (unsigned long)ts.layoutManagers.count);
+
+        L(@"== fixing attributes");
+        NSTextStorage *f = [[NSTextStorage alloc] initWithString:@"plain"];
+        L(@"fresh: attrs=%@", Attrs(f)); [f ensureAttributesAreFixedInRange:NSMakeRange(0, 5)]; L(@"after ensure: attrs=%@", Attrs(f));
+        [f fixAttributesInRange:NSMakeRange(0, 5)]; L(@"after fixAttributesInRange: attrs=%@ editedMask=%lu", Attrs(f), (unsigned long)f.editedMask);
+        [f invalidateAttributesInRange:NSMakeRange(0, 5)]; L(@"after invalidate: attrs=%@", Attrs(f));
+        [f replaceCharactersInRange:NSMakeRange(5, 0) withString:@" text"]; L(@"after edit: attrs=%@", Attrs(f));
+        L(@"-- attributes with a paragraph style but no font"); NSTextStorage *g = [[NSTextStorage alloc] initWithString:@"abc" attributes:@{@"NSParagraphStyle":@"notastyle"}]; L(@"attrs=%@", Attrs(g));
+        L(@"== coding");
+        Try(@"archive", ^{ NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:[[NSTextStorage alloc] initWithString:@"arch" attributes:@{@"k":@1}] requiringSecureCoding:NO error:NULL]; NSTextStorage *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSTextStorage class] fromData:dd error:NULL]; L(@"round trip: %@ \"%@\" attrs=%@", NSStringFromClass([back class]), back.string, Attrs(back)); });
+        L(@"== equality");
+        L(@"isEqualToAttributedString: %d  isEqual vs plain attributed: %d", [[[NSTextStorage alloc] initWithString:@"x"] isEqualToAttributedString:[[NSAttributedString alloc] initWithString:@"x"]], [[[NSTextStorage alloc] initWithString:@"x"] isEqual:[[NSAttributedString alloc] initWithString:@"x"]]);
+    }
+    return 0;
+}
