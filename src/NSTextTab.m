@@ -12,7 +12,7 @@
 + (NSCharacterSet *)columnTerminatorsForLocale:(NSLocale *)locale
 {
     NSString *sep = [(locale ?: [NSLocale currentLocale]) objectForKey:NSLocaleDecimalSeparator] ?: @".";
-    return [NSCharacterSet characterSetWithCharactersInString:sep];
+    return sep.length == 1 ? [NSCharacterSet characterSetWithRange:NSMakeRange([sep characterAtIndex:0], 1)] : [NSCharacterSet characterSetWithCharactersInString:sep];
 }
 
 - (instancetype)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)loc options:(NSDictionary *)options
@@ -52,6 +52,7 @@
 {
     const char *letter = "?";
     switch (_alignment) { case NSTextAlignmentLeft: letter = "L"; break; case NSTextAlignmentRight: letter = "R"; break; case NSTextAlignmentCenter: letter = "C"; break; case NSTextAlignmentJustified: letter = "J"; break; case NSTextAlignmentNatural: letter = "N"; break; default: break; }
+    if (_alignment == NSTextAlignmentNatural && _options[NSTabColumnTerminatorsAttributeName]) letter = "D";   /* a decimal tab */
     NSString *o = _options.count ? [_options description] : @"";
     return [NSString stringWithFormat:@"%g%s%@", _location, letter, o];
 }
@@ -62,7 +63,7 @@
     NSInteger al = _alignment == NSTextAlignmentRight ? 1 : _alignment == NSTextAlignmentCenter ? 2 : _alignment;
     NSInteger type = _alignment == NSTextAlignmentRight ? 1 : _alignment == NSTextAlignmentCenter ? 2 : _alignment == NSTextAlignmentNatural ? 3 : 0;
     if (_location) [c encodeDouble:_location forKey:@"NSLocation"];
-    if (al) [c encodeInteger:al forKey:@"NSTextAlignment"];
+    if (al && _options.count) [c encodeInteger:al forKey:@"NSTextAlignment"];   /* only a tab made with options carries it; the others have the type */
     if (type) [c encodeInteger:type forKey:@"NSType"];
     if (_options.count) [c encodeObject:_options forKey:@"NSTabOptions"];
 }
@@ -71,8 +72,8 @@
 {
     NSSet *classes = [NSSet setWithObjects:[NSDictionary class], [NSString class], [NSCharacterSet class], [NSNumber class], nil];
     NSDictionary *opts = [c decodeObjectOfClasses:classes forKey:@"NSTabOptions"];
-    NSInteger a = [c decodeIntegerForKey:@"NSTextAlignment"];
-    NSTextAlignment al = a == 1 ? NSTextAlignmentRight : a == 2 ? NSTextAlignmentCenter : (NSTextAlignment)a;
+    NSInteger a = [c decodeIntegerForKey:@"NSTextAlignment"], ty = [c decodeIntegerForKey:@"NSType"];
+    NSTextAlignment al = [c containsValueForKey:@"NSTextAlignment"] ? (a == 1 ? NSTextAlignmentRight : a == 2 ? NSTextAlignmentCenter : (NSTextAlignment)a) : (ty == 1 ? NSTextAlignmentRight : ty == 2 ? NSTextAlignmentCenter : ty == 3 ? NSTextAlignmentNatural : NSTextAlignmentLeft);
     return [self initWithTextAlignment:al location:[c decodeDoubleForKey:@"NSLocation"] options:opts ?: @{}];
 }
 @end

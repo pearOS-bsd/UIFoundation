@@ -54,8 +54,13 @@ static NSString *DirectionName(NSWritingDirection d) { return d == NSWritingDire
 + (NSWritingDirection)defaultWritingDirectionForLanguage:(NSString *)lang
 {
     if (!lang) return NSWritingDirectionLeftToRight;
-    NSLocaleLanguageDirection d = [NSLocale characterDirectionForLanguage:lang];
-    return d == NSLocaleLanguageDirectionRightToLeft ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+    /* the languages written right to left (the language code is what comes before the first - or _); Foundation of a system without locale data answers left to right for all */
+    static NSSet *rtl;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ rtl = [NSSet setWithObjects:@"ar", @"he", @"iw", @"fa", @"ur", @"yi", @"ps", @"sd", @"ug", @"dv", @"ckb", @"syr", @"ks", @"ku", @"azb", @"arc", @"nqo", @"pnb", @"ha", @"prs", nil]; });
+    NSRange r = [lang rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"-_"]];
+    NSString *code = [(r.location == NSNotFound ? lang : [lang substringToIndex:r.location]) lowercaseString];
+    return [rtl containsObject:code] ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
 }
 
 - (void)_reset
@@ -159,7 +164,7 @@ static NSString *DirectionName(NSWritingDirection d) { return d == NSWritingDire
     if (_paragraphSpacing) [c encodeDouble:_paragraphSpacing forKey:@"NSParagraphSpacing"];
     if (_paragraphSpacingBefore) [c encodeDouble:_paragraphSpacingBefore forKey:@"NSParagraphSpacingBefore"];
     if (_tailIndent) [c encodeDouble:_tailIndent forKey:@"NSTailIndent"];
-    [c encodeObject:[self tabStops] forKey:@"NSTabStops"];
+    [c encodeObject:_tabs forKey:@"NSTabStops"];   /* nil (the default tabs) is archived as null */
     if (_direction + 1) [c encodeInteger:_direction + 1 forKey:@"NSWritingDirection"];
     if (_lineBreakStrategy) [c encodeInteger:_lineBreakStrategy forKey:@"NSLineBreakStrategy"];
     if (_tighteningFactor) [c encodeFloat:_tighteningFactor forKey:@"NSTighteningFactorForTruncation"];
@@ -177,8 +182,7 @@ static NSString *DirectionName(NSWritingDirection d) { return d == NSWritingDire
     _hyphenationFactor = [c decodeFloatForKey:@"NSHyphenationFactor"]; _lineBreakMode = (uint8_t)[c decodeIntegerForKey:@"NSLineBreakMode"]; _lineHeightMultiple = [c decodeDoubleForKey:@"NSLineHeightMultiple"];
     _maximumLineHeight = [c decodeDoubleForKey:@"NSMaxLineHeight"]; _minimumLineHeight = [c decodeDoubleForKey:@"NSMinLineHeight"]; _paragraphSpacing = [c decodeDoubleForKey:@"NSParagraphSpacing"];
     _paragraphSpacingBefore = [c decodeDoubleForKey:@"NSParagraphSpacingBefore"]; _tailIndent = [c decodeDoubleForKey:@"NSTailIndent"];
-    NSArray *tabs = [c decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSTextTab class], nil] forKey:@"NSTabStops"];
-    _tabs = tabs ?: @[];
+    _tabs = [c decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSTextTab class], nil] forKey:@"NSTabStops"];
     _direction = [c decodeIntegerForKey:@"NSWritingDirection"] - 1; if (_direction < -1 || _direction > 1) _direction = 0;
     _lineBreakStrategy = [c decodeIntegerForKey:@"NSLineBreakStrategy"]; _tighteningFactor = [c decodeFloatForKey:@"NSTighteningFactorForTruncation"]; _usesDefaultHyphenation = [c decodeBoolForKey:@"NSUsesDefaultHyphenation"];
     return self;
