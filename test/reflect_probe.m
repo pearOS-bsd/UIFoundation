@@ -53,11 +53,49 @@ static void Probe(NSString *name)
     } @catch (NSException *e) { L(@"archive raised %@", e.name); }
 }
 
+
+static NSString *Keys(id o)
+{
+    NSData *dd = [NSKeyedArchiver archivedDataWithRootObject:o requiringSecureCoding:NO error:NULL]; NSDictionary *pl = [NSPropertyListSerialization propertyListWithData:dd options:0 format:NULL error:NULL]; NSMutableArray *lines = [NSMutableArray array];
+    for (id x in pl[@"$objects"]) { if ([x isKindOfClass:[NSDictionary class]]) { if (x[@"$classname"]) continue; NSMutableArray *ks = [NSMutableArray array]; for (NSString *k in [[x allKeys] sortedArrayUsingSelector:@selector(compare:)]) { id v = x[k]; [ks addObject:[v isKindOfClass:[NSNumber class]] ? [NSString stringWithFormat:@"%@=%@", k, v] : k]; } [lines addObject:[ks componentsJoinedByString:@","]]; } }
+    return [lines componentsJoinedByString:@" | "];
+}
+typedef id (*Msg)(id, SEL, ...);
+static void Extra(void)
+{
+    L(@"=== extra samples");
+    Class tl = NSClassFromString(@"NSTextList");
+    if (tl) {
+        NSArray *fmts = @[@"{decimal}", @"{lower-alpha}", @"{upper-alpha}", @"{lower-roman}", @"{upper-roman}", @"{octal}", @"{lower-hexadecimal}", @"{upper-hexadecimal}", @"{disc}", @"{circle}", @"{square}", @"{hyphen}", @"{check}", @"{diamond}", @"{box}", @"{lower-latin}", @"{upper-latin}", @"{none}", @"({decimal})", @"x{decimal}y", @"plain", @""];
+        long items[] = {-1, 0, 1, 2, 4, 9, 26, 27, 52, 703, 1999, 3999, 4000};
+        for (NSString *f in fmts) { NSMutableString *r = [NSMutableString stringWithFormat:@"markers %@:", f]; id l = [(id)[tl alloc] initWithMarkerFormat:f options:0];
+            for (int i = 0; i < 13; i++) [r appendFormat:@" %ld=%@", items[i], [l markerForItemNumber:items[i]]]; L(@"%@", r); }
+        id l = [(id)[tl alloc] initWithMarkerFormat:@"{decimal}." options:3 startingItemNumber:5]; L(@"configured: format=%@ options=%lu start=%ld ordered=%d", [l markerFormat], (unsigned long)[l listOptions], (long)[l startingItemNumber], [l isOrdered]);
+        L(@"archive configured: %@", Keys(l)); L(@"ordered of formats: decimal=%d disc=%d plain=%d", [[(id)[tl alloc] initWithMarkerFormat:@"{decimal}" options:0] isOrdered], [[(id)[tl alloc] initWithMarkerFormat:@"{disc}" options:0] isOrdered], [[(id)[tl alloc] initWithMarkerFormat:@"plain" options:0] isOrdered]);
+        L(@"includesTextListMarkers: %d", [tl respondsToSelector:@selector(includesTextListMarkers)] ? (int)[(id)tl includesTextListMarkers] : -1);
+        L(@"description configured: %@", Mask([l description]));
+    }
+    Class tb = NSClassFromString(@"NSTextBlock");
+    if (tb) { id b = [[tb alloc] init];
+        [b setContentWidth:50 type:1]; [b setValue:20 type:0 forDimension:0]; [b setValue:7 type:1 forDimension:3]; [b setWidth:3 type:0 forLayer:0 edge:0]; [b setWidth:4 type:1 forLayer:1 edge:2]; [b setWidth:5 type:0 forLayer:-1]; [b setVerticalAlignment:2];
+        L(@"block configured: contentWidth=%g/%lu dims=%g/%lu %g/%lu border minX=%g/%lu margin maxX=%g/%lu padding all=%g va=%lu", [b contentWidth], (unsigned long)[b contentWidthValueType], [b valueForDimension:0], (unsigned long)[b valueTypeForDimension:0], [b valueForDimension:3], (unsigned long)[b valueTypeForDimension:3], [b widthForLayer:0 edge:0], (unsigned long)[b widthValueTypeForLayer:0 edge:0], [b widthForLayer:1 edge:2], (unsigned long)[b widthValueTypeForLayer:1 edge:2], [b widthForLayer:-1 edge:3], (unsigned long)[b verticalAlignment]);
+        L(@"archive block: %@", Keys(b));
+        L(@"all dims: %@", ^{ NSMutableString *r = [NSMutableString string]; for (long dm = 0; dm < 7; dm++) { id c = [[tb alloc] init]; [c setValue:11 type:0 forDimension:dm]; [r appendFormat:@" %ld->%g", dm, [c valueForDimension:dm]]; } return r; }());
+        id c = [b copy]; L(@"copy keeps: contentWidth=%g border=%g va=%lu", [c contentWidth], [c widthForLayer:0 edge:0], (unsigned long)[c verticalAlignment]); }
+    Class tt = NSClassFromString(@"NSTextTable");
+    if (tt) { for (int v = 0; v < 5; v++) { id t = [[tt alloc] init]; if (v == 1) [t setNumberOfColumns:3]; if (v == 2) [t setCollapsesBorders:YES]; if (v == 3) [t setHidesEmptyCells:YES]; if (v == 4) [t setLayoutAlgorithm:1]; L(@"table variant %d: %@", v, Keys(t)); } }
+    Class ttb = NSClassFromString(@"NSTextTableBlock");
+    if (ttb && tt) { id t = [[tt alloc] init]; [t setNumberOfColumns:4]; id bl = [(id)[ttb alloc] initWithTable:t startingRow:1 rowSpan:2 startingColumn:0 columnSpan:3];
+        L(@"table block: row=%ld/%ld col=%ld/%ld table same=%d", (long)[bl startingRow], (long)[bl rowSpan], (long)[bl startingColumn], (long)[bl columnSpan], [bl table] == t); L(@"archive table block: %@", Keys(bl));
+        id cp = [bl copy]; L(@"copy: %@ row=%ld table same=%d", NSStringFromClass([cp class]), (long)[cp startingRow], [cp table] == t); }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         for (NSString *n in @[CLASSES]) Probe(n);
+        @try { Extra(); } @catch (NSException *e) { L(@"extra raised %@ %@", e.name, e.reason); }
     }
     return 0;
 }
