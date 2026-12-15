@@ -22,6 +22,7 @@ jobs:
       - name: Diff (Apple, ours)
         run: diff -u out/apple.txt out/ours.txt
       - name: Ours in place of Apple's in a program that links the real AppKit (DYLD_INSERT_LIBRARIES)
+        if: always()
         continue-on-error: true
         run: |
           clang -fobjc-arc -dynamiclib -o out/libtextstorage.dylib src/NSTextStorage.m -framework Foundation -install_name @rpath/libtextstorage.dylib
