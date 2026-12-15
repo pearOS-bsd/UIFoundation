@@ -1,88 +1,64 @@
-/*
- * NSTextBlock.m — 1:1 (core). See NSTextBlock.h for the interface evidence.
- *
- * Dimensions are stored as (value, type) keyed by the dimension; layer widths
- * as (value, type) keyed by (layer, edge). setWidth:type:forLayer: sets all four
- * edges. contentWidth maps to the NSTextBlockWidth dimension. Defaults are 0 /
- * Absolute. The block layout and drawing (fill/stroke of the three layers) are
- * stage2.
- */
+/* NSTextBlock.m -- our NSTextBlock (UIFoundation), BSD-2-Clause.  What it does is what test/reflect_probe.m sees in Apple's class on macOS 26:
+ * one table of numbers: the dimensions in slots 0 ... 6, the padding in 8 ... 11, the border in 12 ... 15, the margin in 16 ... 19 (the edge is added to the base); a bit mask of value types
+ * (bit n for slot n, percentage when set); the vertical alignment in the two top bits of the same mask (anything above 3 is cut); archived as NSParam<n> (only what is not zero) and NSValueTypes. */
 #import "NSTextBlock.h"
 
 @implementation NSTextBlock {
-    NSMutableDictionary<NSNumber *, NSArray *> *_dims;    /* dim -> @[value, type] */
-    NSMutableDictionary<NSNumber *, NSArray *> *_layers;  /* layer*4+edge -> @[value, type] */
-    NSTextBlockVerticalAlignment _verticalAlignment;
-    id _backgroundColor;
+    double _p[20];
+    uint32_t _types;          /* bits 0 ... 19: value types; bits 30, 31: vertical alignment */
+    id _background;
+    id _borderColors[4];
 }
 
-- (instancetype)init
++ (BOOL)supportsSecureCoding { return YES; }
+
+static int Slot(NSInteger layer, NSInteger edge) { return (layer == NSTextBlockPadding ? 8 : layer == NSTextBlockBorder ? 12 : 16) + (int)(edge & 3); }
+
+- (void)_set:(double)v type:(NSTextBlockValueType)t slot:(int)s
 {
-    self = [super init];
-    if (self) { _dims = [NSMutableDictionary dictionary]; _layers = [NSMutableDictionary dictionary]; }
-    return self;
+    if (s < 0 || s > 19) return;
+    _p[s] = v; if (t) _types |= 1u << s; else _types &= ~(1u << s);
 }
 
-- (void)setValue:(CGFloat)val type:(NSTextBlockValueType)type forDimension:(NSTextBlockDimension)dimension
-{
-    _dims[@(dimension)] = @[ @(val), @(type) ];
-}
-- (CGFloat)valueForDimension:(NSTextBlockDimension)dimension
-{
-    NSArray *p = _dims[@(dimension)];
-    return p ? [p[0] doubleValue] : 0.0;
-}
-- (NSTextBlockValueType)valueTypeForDimension:(NSTextBlockDimension)dimension
-{
-    NSArray *p = _dims[@(dimension)];
-    return p ? [p[1] unsignedIntegerValue] : NSTextBlockAbsoluteValueType;
-}
-
-- (void)setContentWidth:(CGFloat)val type:(NSTextBlockValueType)type
-{
-    [self setValue:val type:type forDimension:NSTextBlockWidth];
-}
-- (CGFloat)contentWidth { return [self valueForDimension:NSTextBlockWidth]; }
-- (NSTextBlockValueType)contentWidthValueType { return [self valueTypeForDimension:NSTextBlockWidth]; }
-
-static NSNumber *NSTextBlockLayerKey(NSTextBlockLayer layer, NSRectEdge edge)
-{
-    return @(((NSInteger)layer + 1) * 4 + (NSInteger)edge);  /* +1 so Padding (-1) stays non-negative */
-}
-
-- (void)setWidth:(CGFloat)val type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge
-{
-    _layers[NSTextBlockLayerKey(layer, edge)] = @[ @(val), @(type) ];
-}
-- (void)setWidth:(CGFloat)val type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer
-{
-    for (NSRectEdge e = NSMinXEdge; e <= NSMaxYEdge; e++)
-        [self setWidth:val type:type forLayer:layer edge:e];
-}
-- (CGFloat)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge
-{
-    NSArray *p = _layers[NSTextBlockLayerKey(layer, edge)];
-    return p ? [p[0] doubleValue] : 0.0;
-}
-- (NSTextBlockValueType)widthValueTypeForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge
-{
-    NSArray *p = _layers[NSTextBlockLayerKey(layer, edge)];
-    return p ? [p[1] unsignedIntegerValue] : NSTextBlockAbsoluteValueType;
-}
-
-- (NSTextBlockVerticalAlignment)verticalAlignment { return _verticalAlignment; }
-- (void)setVerticalAlignment:(NSTextBlockVerticalAlignment)v { _verticalAlignment = v; }
-- (id)backgroundColor { return _backgroundColor; }
-- (void)setBackgroundColor:(id)v { _backgroundColor = v; }
+- (void)setValue:(CGFloat)v type:(NSTextBlockValueType)t forDimension:(NSTextBlockDimension)d { [self _set:v type:t slot:(int)d]; }
+- (CGFloat)valueForDimension:(NSTextBlockDimension)d { return d >= 0 && d < 8 ? _p[d] : 0; }
+- (NSTextBlockValueType)valueTypeForDimension:(NSTextBlockDimension)d { return d >= 0 && d < 8 ? (_types >> d) & 1 : 0; }
+- (void)setContentWidth:(CGFloat)v type:(NSTextBlockValueType)t { [self setValue:v type:t forDimension:NSTextBlockWidth]; }
+- (CGFloat)contentWidth { return _p[0]; }
+- (NSTextBlockValueType)contentWidthValueType { return _types & 1; }
+- (void)setWidth:(CGFloat)v type:(NSTextBlockValueType)t forLayer:(NSTextBlockLayer)l edge:(NSInteger)e { [self _set:v type:t slot:Slot(l, e)]; }
+- (void)setWidth:(CGFloat)v type:(NSTextBlockValueType)t forLayer:(NSTextBlockLayer)l { for (int e = 0; e < 4; e++) [self setWidth:v type:t forLayer:l edge:e]; }
+- (CGFloat)widthForLayer:(NSTextBlockLayer)l edge:(NSInteger)e { return _p[Slot(l, e)]; }
+- (NSTextBlockValueType)widthValueTypeForLayer:(NSTextBlockLayer)l edge:(NSInteger)e { return (_types >> Slot(l, e)) & 1; }
+- (NSTextBlockVerticalAlignment)verticalAlignment { return (_types >> 30) & 3; }
+- (void)setVerticalAlignment:(NSTextBlockVerticalAlignment)a { _types = (_types & 0x3FFFFFFFu) | (((uint32_t)a & 3) << 30); }
+- (id)backgroundColor { return _background; }
+- (void)setBackgroundColor:(id)c { _background = [c copy]; }
+- (void)setBorderColor:(id)c { for (int e = 0; e < 4; e++) _borderColors[e] = c; }
+- (void)setBorderColor:(id)c forEdge:(NSInteger)e { _borderColors[e & 3] = c; }
+- (id)borderColorForEdge:(NSInteger)e { return _borderColors[e & 3]; }
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    NSTextBlock *c = [[[self class] alloc] init];   /* polymorphic so subclasses copy as themselves */
-    c->_dims = [_dims mutableCopy];
-    c->_layers = [_layers mutableCopy];
-    c->_verticalAlignment = _verticalAlignment;
-    c->_backgroundColor = _backgroundColor;
+    NSTextBlock *c = [[[self class] allocWithZone:zone] init];
+    memcpy(c->_p, _p, sizeof _p); c->_types = _types; c->_background = _background; for (int e = 0; e < 4; e++) c->_borderColors[e] = _borderColors[e];
     return c;
 }
 
+- (void)encodeWithCoder:(NSCoder *)c
+{
+    for (int i = 0; i < 20; i++) if (_p[i] != 0) [c encodeDouble:_p[i] forKey:[NSString stringWithFormat:@"NSParam%d", i]];
+    if (_types) [c encodeInt64:_types forKey:@"NSValueTypes"];
+    if (_background) [c encodeObject:_background forKey:@"NSBackgroundColor"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)c
+{
+    self = [self init];
+    if (!self) return nil;
+    for (int i = 0; i < 20; i++) _p[i] = [c decodeDoubleForKey:[NSString stringWithFormat:@"NSParam%d", i]];
+    _types = (uint32_t)[c decodeInt64ForKey:@"NSValueTypes"];
+    _background = [c decodeObjectForKey:@"NSBackgroundColor"];
+    return self;
+}
 @end

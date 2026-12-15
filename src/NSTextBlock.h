@@ -1,72 +1,31 @@
-/*
- * NSTextBlock.h — 1:1 reimplementation (core). NSObject <NSSecureCoding, NSCopying>.
- * Public AppKit text API; ships in UIFoundation in the shared cache.
- *
- * Evidence: interface from the dyld shared cache (UIFoundation, macOS 26A5416b,
- * arm64e) via `ipsw dyld macho … UIFoundation --objc`:
- *
- *   @interface NSTextBlock : NSObject <NSSecureCoding, NSCopying> {
- *       ^v _propVals;  Q _propMask;  Q _typeMask;  @ _primParamVal;  @ _otherParamVals;
- *   }
- *   @property (Td,R) contentWidth;  (Tq,R) contentWidthValueType;
- *   @property (Tq) verticalAlignment;  (T@"NSColor",C) backgroundColor;
- *   -setValue:type:forDimension: -valueForDimension: -valueTypeForDimension:
- *   -setWidth:type:forLayer:(edge:) -setContentWidth:type:
- *
- * A rectangular block in a text table. The core stores a (value, type) per
- * dimension and a (width, type) per (layer, edge), plus vertical alignment and
- * background colour. The actual layout/drawing of the block is stage2.
- */
+/* NSTextBlock.h -- our NSTextBlock (UIFoundation), BSD-2-Clause.  Interface from the class dump of UIFoundation; behaviour (dimension numbers, storage, archive keys) from test/reflect_probe.m run against Apple's class.
+ * The layout and drawing methods (rectForLayoutAtPoint:..., boundsRectForContentRect:..., drawBackgroundWithFrame:...) need the layout manager and are not here yet. */
 #import <Foundation/Foundation.h>
-#import <CoreGraphics/CoreGraphics.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSTextBlockValueType) {
-    NSTextBlockAbsoluteValueType = 0,
-    NSTextBlockPercentageValueType = 1,
+typedef NS_ENUM(NSUInteger, NSTextBlockValueType) { NSTextBlockAbsoluteValueType = 0, NSTextBlockPercentageValueType = 1 };
+typedef NS_ENUM(NSInteger, NSTextBlockDimension) {
+    NSTextBlockWidth = 0, NSTextBlockMinimumWidth = 1, NSTextBlockMaximumWidth = 2,
+    NSTextBlockHeight = 4, NSTextBlockMinimumHeight = 5, NSTextBlockMaximumHeight = 6
 };
+typedef NS_ENUM(NSInteger, NSTextBlockLayer) { NSTextBlockPadding = -1, NSTextBlockBorder = 0, NSTextBlockMargin = 1 };
+typedef NS_ENUM(NSUInteger, NSTextBlockVerticalAlignment) { NSTextBlockTopAlignment = 0, NSTextBlockMiddleAlignment = 1, NSTextBlockBottomAlignment = 2, NSTextBlockBaselineAlignment = 3 };
 
-typedef NS_ENUM(NSUInteger, NSTextBlockDimension) {
-    NSTextBlockWidth = 4,
-    NSTextBlockMinimumWidth = 0,
-    NSTextBlockMaximumWidth = 1,
-    NSTextBlockMinimumHeight = 2,
-    NSTextBlockMaximumHeight = 3,
-    NSTextBlockHeight = 5,
-};
-
-typedef NS_ENUM(NSInteger, NSTextBlockLayer) {
-    NSTextBlockPadding = -1,
-    NSTextBlockBorder = 0,
-    NSTextBlockMargin = 1,
-};
-
-typedef NS_ENUM(NSUInteger, NSTextBlockVerticalAlignment) {
-    NSTextBlockTopAlignment = 0,
-    NSTextBlockMiddleAlignment = 1,
-    NSTextBlockBottomAlignment = 2,
-    NSTextBlockBaselineAlignment = 3,
-};
-
-@interface NSTextBlock : NSObject <NSCopying>
-
+@interface NSTextBlock : NSObject <NSCopying, NSSecureCoding>
 - (void)setValue:(CGFloat)val type:(NSTextBlockValueType)type forDimension:(NSTextBlockDimension)dimension;
 - (CGFloat)valueForDimension:(NSTextBlockDimension)dimension;
 - (NSTextBlockValueType)valueTypeForDimension:(NSTextBlockDimension)dimension;
-
 - (void)setContentWidth:(CGFloat)val type:(NSTextBlockValueType)type;
 @property (readonly) CGFloat contentWidth;
 @property (readonly) NSTextBlockValueType contentWidthValueType;
-
-- (void)setWidth:(CGFloat)val type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
+- (void)setWidth:(CGFloat)val type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer edge:(NSInteger)edge;
 - (void)setWidth:(CGFloat)val type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer;
-- (CGFloat)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
-- (NSTextBlockValueType)widthValueTypeForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
-
+- (CGFloat)widthForLayer:(NSTextBlockLayer)layer edge:(NSInteger)edge;
+- (NSTextBlockValueType)widthValueTypeForLayer:(NSTextBlockLayer)layer edge:(NSInteger)edge;
 @property NSTextBlockVerticalAlignment verticalAlignment;
-@property (nullable, copy) id backgroundColor;   /* NSColor */
-
+@property (nullable, copy) id backgroundColor;   /* an NSColor */
+- (void)setBorderColor:(nullable id)color;
+- (void)setBorderColor:(nullable id)color forEdge:(NSInteger)edge;
+- (nullable id)borderColorForEdge:(NSInteger)edge;
 @end
-
 NS_ASSUME_NONNULL_END
