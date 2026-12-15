@@ -95,10 +95,39 @@ int main(void)
         [ts beginEditing]; [ts beginEditing]; [ts replaceCharactersInRange:NSMakeRange(0, 1) withString:@"n"]; [ts endEditing]; L(@"  after inner end"); [ts endEditing]; State(@"after outer end", ts);
         L(@"-- unbalanced endEditing"); Try(@"endEditing", ^{ [ts endEditing]; }); State(@"after", ts);
         L(@"-- edited:range:changeInLength: by hand, no group"); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(1, 2) changeInLength:0]; State(@"after", ts);
-        L(@"-- edited:range:changeInLength: in group x2"); [ts beginEditing]; [ts edited:NSTextStorageEditedAttributes range:NSMakeRange(4, 3) changeInLength:0]; State(@"  a", ts); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(2, 5) changeInLength:-2]; State(@"  b", ts); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(20, 1) changeInLength:1]; State(@"  c", ts); [ts endEditing];
+        L(@"-- edited:range:changeInLength: in group x2"); [ts beginEditing]; [ts edited:NSTextStorageEditedAttributes range:NSMakeRange(4, 3) changeInLength:0]; State(@"  a", ts); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(2, 5) changeInLength:-2]; State(@"  b", ts); [ts edited:NSTextStorageEditedCharacters range:NSMakeRange(10, 1) changeInLength:1]; State(@"  c", ts); [ts endEditing];
         L(@"-- processEditing directly"); [ts processEditing]; State(@"after", ts);
         L(@"-- ranges out of bounds"); Try(@"replace", ^{ [ts replaceCharactersInRange:NSMakeRange(100, 1) withString:@"x"]; }); Try(@"attributes", ^{ (void)[ts attributesAtIndex:1000 effectiveRange:NULL]; }); Try(@"addAttribute", ^{ [ts addAttribute:@"k" value:@1 range:NSMakeRange(100, 1)]; }); State(@"after", ts);
         Try(@"nil string", ^{ [ts replaceCharactersInRange:NSMakeRange(0, 0) withString:nil]; });
+
+
+        L(@"== merging of edited ranges (previous edit, new edit -> editedMask editedRange change)");
+        { int P[][3] = {{10,5,0},{10,5,2},{10,5,-2},{10,0,-3}};
+          int N[][3] = {{2,3,0},{2,3,2},{2,3,-2},{20,3,0},{20,3,2},{20,3,-2},{12,5,0},{12,5,3},{12,5,-3},{8,10,0},{8,10,-4},{10,5,2},{10,0,-3},{11,2,1},{10,5,-2},{0,0,0},{10,0,0},{30,1,1}};
+          for (int i = 0; i < 4; i++) for (int j = 0; j < 18; j++) {
+            NSTextStorage *g2 = [[NSTextStorage alloc] initWithString:[@"" stringByPaddingToLength:60 withString:@"abcdefghij" startingAtIndex:0]];
+            [g2 beginEditing]; [g2 edited:NSTextStorageEditedCharacters range:NSMakeRange(P[i][0], P[i][1]) changeInLength:P[i][2]];
+            [g2 edited:NSTextStorageEditedAttributes range:NSMakeRange(N[j][0], N[j][1]) changeInLength:N[j][2]];
+            L(@"prev {%d,%d}%+d new {%d,%d}%+d -> mask=%lu range=%@ change=%ld", P[i][0], P[i][1], P[i][2], N[j][0], N[j][1], N[j][2], (unsigned long)g2.editedMask, NSStringFromRange(g2.editedRange), (long)g2.changeInLength);
+            [g2 endEditing]; } }
+        L(@"== which edits count as attribute edits too");
+        { NSTextStorage *g3;
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 deleteCharactersInRange:NSMakeRange(3, 2)]; L(@"delete middle: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 replaceCharactersInRange:NSMakeRange(3, 2) withString:@"x"]; L(@"shrink: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 replaceCharactersInRange:NSMakeRange(3, 2) withString:@"xyz"]; L(@"grow: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 replaceCharactersInRange:NSMakeRange(3, 0) withString:@""]; L(@"empty into empty: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 replaceCharactersInRange:NSMakeRange(3, 2) withAttributedString:[[NSAttributedString alloc] initWithString:@""]]; L(@"attributed empty: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 replaceCharactersInRange:NSMakeRange(3, 2) withAttributedString:[[NSAttributedString alloc] initWithString:@"QQ"]]; L(@"attributed same len: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 replaceCharactersInRange:NSMakeRange(0, 10) withString:@""]; L(@"delete all: mask=%lu range=%@ change=%ld len=%lu", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength, (unsigned long)g3.length); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 setAttributes:@{@"a":@1} range:NSMakeRange(3, 0)]; L(@"zero-length setAttributes: mask=%lu range=%@", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange)); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 edited:NSTextStorageEditedCharacters range:NSMakeRange(3, 0) changeInLength:-1]; L(@"by hand chars (3,0)-1: mask=%lu range=%@ change=%ld", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange), (long)g3.changeInLength); [g3 endEditing];
+          g3 = [[NSTextStorage alloc] initWithString:@"abcdefghij"]; [g3 beginEditing]; [g3 edited:0 range:NSMakeRange(3, 2) changeInLength:0]; L(@"by hand mask 0: mask=%lu range=%@", (unsigned long)g3.editedMask, NSStringFromRange(g3.editedRange)); [g3 endEditing]; }
+        L(@"== font fix");
+        { NSTextStorage *f2 = [[NSTextStorage alloc] initWithString:@"font"]; id fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
+          L(@"fresh font: %@ ; after ensure: ", fnt); [f2 ensureAttributesAreFixedInRange:NSMakeRange(0, 4)]; fnt = [f2 attribute:@"NSFont" atIndex:0 effectiveRange:NULL];
+          L(@"font class %@ name=%@ size=%@", NSStringFromClass([fnt class]), [fnt valueForKey:@"fontName"], [fnt valueForKey:@"pointSize"]);
+          L(@"fixesAttributesLazily=%d ensuresFixingAttributes=%d", (int)f2.fixesAttributesLazily, (int)[[f2 valueForKey:@"ensuresFixingAttributes"] boolValue]);
+          NSTextStorage *f3 = [[NSTextStorage alloc] initWithString:@"x" attributes:@{@"NSFont":fnt, @"NSParagraphStyle":@"bad"}]; L(@"explicit attrs kept: %@", Attrs(f3)); [f3 fixAttributesInRange:NSMakeRange(0, 1)]; L(@"after fixAttributesInRange: %@", Attrs(f3)); }
 
         L(@"== delegate that edits during willProcess");
         [ts setAttributedString:[[NSAttributedString alloc] initWithString:@"abc"]];
