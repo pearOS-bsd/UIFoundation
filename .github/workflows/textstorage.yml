@@ -1,0 +1,34 @@
+name: textstorage
+on:
+  push:
+    paths: ['src/NSTextStorage.*', 'test/textstorage_*', 'src/*.h', '.github/workflows/textstorage.yml']
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: The program against Apple's NSTextStorage
+        run: |
+          mkdir -p out
+          clang -fobjc-arc -DAPPLE_APPKIT -o out/apple test/textstorage_probe.m -framework AppKit -framework Foundation
+          out/apple > out/apple.txt 2> out/apple.err || echo "apple exit $?"
+          cat out/apple.txt; echo ---; cat out/apple.err
+      - name: The same program against ours
+        run: |
+          clang -fobjc-arc -o out/ours src/NSTextStorage.m test/textstorage_probe.m -framework Foundation
+          out/ours > out/ours.txt 2> out/ours.err || echo "ours exit $?"
+          cat out/ours.txt; echo ---; cat out/ours.err
+      - name: Diff (Apple, ours)
+        run: diff -u out/apple.txt out/ours.txt
+      - name: Ours in place of Apple's in a program that links the real AppKit (DYLD_INSERT_LIBRARIES)
+        if: always()
+        continue-on-error: true
+        run: |
+          clang -fobjc-arc -dynamiclib -o out/libtextstorage.dylib src/NSTextStorage.m -framework Foundation -install_name @rpath/libtextstorage.dylib
+          clang -fobjc-arc -o out/override test/textstorage_override.m -framework AppKit -framework Foundation
+          echo "== without"; out/override
+          echo "== with"; DYLD_INSERT_LIBRARIES=$PWD/out/libtextstorage.dylib out/override
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: textstorage, path: out }
