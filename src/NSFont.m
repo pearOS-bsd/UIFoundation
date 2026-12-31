@@ -68,6 +68,14 @@ static id CopyAttribute(CTFontRef f, CFStringRef key) {
     return [v autorelease];
 }
 
+@interface NSObject (NSFontContext)
+- (CGContextRef)CGContext;
+@end
+typedef NSObject NSFontContext;
+extern void CGContextSetFontRenderingStyle(CGContextRef, uint32_t) __attribute__((weak_import));
+extern uint32_t CGContextGetFontAntialiasingStyle(CGContextRef) __attribute__((weak_import));
+extern bool CGContextGetShouldSmoothFonts(CGContextRef) __attribute__((weak_import));
+
 @implementation NSFont
 
 + (void)load { _CFRuntimeBridgeClasses(CTFontGetTypeID(), "NSCTFont"); }
@@ -213,6 +221,17 @@ static id CopyAttribute(CTFontRef f, CFStringRef key) {
 - (NSFontDescriptor *)fontDescriptor { return (NSFontDescriptor *)[(id)CTFontCopyFontDescriptor(CT) autorelease]; }
 
 - (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+
+/* CoreText calls this on the font of a run before it draws, with AppKit's current graphics context (decompiled). */
+- (void)setInContext:(id)context {
+    CGContextRef c = [(NSFontContext *)context CGContext];
+    CGFontRef font = CTFontCopyGraphicsFont(CT, NULL);
+    CGContextSetFont(c, font);
+    CGFontRelease(font);
+    CGContextSetFontSize(c, CTFontGetSize(CT));
+    if (CGContextSetFontRenderingStyle && CGContextGetFontAntialiasingStyle)
+        CGContextSetFontRenderingStyle(c, CGContextGetFontAntialiasingStyle(c) | 13 | (CGContextGetShouldSmoothFonts && CGContextGetShouldSmoothFonts(c) ? 2 : 0));
+}
 - (NSString *)description {
     return [NSString stringWithFormat:@"\"%@ %.2f pt. P [] (%p) fobj=%p, spc=%.2f\"", [self fontName], (double)CTFontGetSize(CT), self, self,
             (double)[self advancementForCGGlyph:[self glyphWithName:@"space"]].width];

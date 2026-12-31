@@ -10,7 +10,7 @@ for s in src/*.m; do
 	clang $arc -Wno-nullability-completeness -c -o $o $s || exit 1; objs="$objs $o"
 done
 clang -dynamiclib -o out/libUIFoundation.dylib $objs -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -install_name "$PWD/out/libUIFoundation.dylib" || exit 1
-for t in ${@:-constants font}; do
+for t in ${@:-constants font stringdraw}; do
 	case $t in
 	constants)
 		clang -fobjc-arc -framework Foundation -o out/constprobe test/constprobe.m || exit 1
@@ -18,7 +18,7 @@ for t in ${@:-constants font}; do
 		out/constprobe "$PWD/out/libUIFoundation.dylib" test/constants.txt >out/$t.ours ;;
 	*)	# one source, linked with AppKit (Apple's) and with ours alone
 		clang -fobjc-arc -Wno-deprecated-declarations -o out/$t.apple.bin test/${t}_probe.m -framework AppKit -framework Foundation -framework CoreText -framework CoreGraphics || exit 1
-		clang -fobjc-arc -Wno-deprecated-declarations -o out/$t.ours.bin test/${t}_probe.m out/libUIFoundation.dylib -framework Foundation -framework CoreText -framework CoreGraphics || exit 1
+		clang -fobjc-arc -DOURS -Wno-deprecated-declarations -o out/$t.ours.bin test/${t}_probe.m out/libUIFoundation.dylib -framework Foundation -framework CoreText -framework CoreGraphics || exit 1
 		out/$t.apple.bin >out/$t.apple 2>out/$t.apple.err || echo "$t: apple exit $?"
 		out/$t.ours.bin >out/$t.ours 2>out/$t.ours.err || { echo "$t: ours exit $?"; head -5 out/$t.ours.err | cut -c1-200; } ;;
 	esac

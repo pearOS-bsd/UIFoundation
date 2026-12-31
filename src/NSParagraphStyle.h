@@ -5,8 +5,13 @@
 NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, NSTextAlignment) {
     NSTextAlignmentLeft = 0,
+#if __arm64__
     NSTextAlignmentCenter = 1,
     NSTextAlignmentRight = 2,
+#else                               /* x86_64 macOS keeps AppKit's old values */
+    NSTextAlignmentRight = 1,
+    NSTextAlignmentCenter = 2,
+#endif
     NSTextAlignmentJustified = 3,
     NSTextAlignmentNatural = 4
 };
