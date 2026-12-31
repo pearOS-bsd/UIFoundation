@@ -203,12 +203,14 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
                 CTLineRef j = CTLineCreateJustifiedLine(line, 1, room);
                 if (j) { CFRelease(line); line = j; w = room; }
             }
-            if (x == indent) w = MIN(w, indent + room - x);      /* a centred or right line keeps its trailing space */
+            if (x == indent || (options & UIFLayoutManagerLines)) w = MIN(w, indent + room - x);      /* a centred or right line keeps its trailing space */
         }
         /* the white space at the end does not count on the last line of a text that wrapped, nor in right-to-left runs */
         if (w > visible && RightToLeftAtEnd(line)) w = visible;
         if (count == capacity) lines = realloc(lines, (capacity *= 2) * sizeof *lines);
-        lines[count++] = (UIFLine){ line, NSMakeRange(MIN(lineStart, length), length ? following - lineStart : 0), x, top, w, ascent, h, leading };
+        CGFloat before = paragraphStart && count ? style.paragraphSpacingBefore : 0;
+        lines[count++] = (UIFLine){ line, NSMakeRange(MIN(lineStart, length), length ? following - lineStart : 0), x, top, w, ascent, h, leading,
+            before, style.lineSpacing, lastOfParagraph ? style.paragraphSpacing : 0 };
 
         y = top + h + leading;
         pending = style.lineSpacing + (lastOfParagraph ? style.paragraphSpacing : 0);
@@ -219,7 +221,7 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
     }
     CFRelease(typesetter);
     /* the white space at the end does not count on the last line of a text of several lines */
-    if (count > 1) {
+    if (count > 1 && !(options & UIFLayoutManagerLines)) {
         UIFLine *last = &lines[count - 1];
         CGFloat visible = CTLineGetTypographicBounds(last->line, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(last->line);
         last->width = MIN(last->width, MAX(visible, 0));
@@ -237,4 +239,44 @@ void UIFLayoutFree(UIFLayout *layout) {
     for (NSUInteger i = 0; i < layout->count; i++) CFRelease(layout->lines[i].line);
     free(layout->lines);
     layout->lines = NULL;
+}
+
+static void Decorate(CGContextRef c, CTLineRef line, CGPoint origin, CGFloat up) {
+    for (id run in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTRunRef r = (__bridge CTRunRef)run;
+        NSDictionary *a = (__bridge NSDictionary *)CTRunGetAttributes(r);
+        NSInteger under = [a[@"NSUnderline"] integerValue], strike = [a[@"NSStrikethrough"] integerValue];
+        if (!under && !strike) continue;
+        CTFontRef f = (__bridge CTFontRef)a[@"NSFont"];
+        CGPoint p = CGPointZero;
+        CTRunGetPositions(r, CFRangeMake(0, 1), &p);
+        CGFloat w = CTRunGetTypographicBounds(r, CFRangeMake(0, 0), NULL, NULL, NULL);
+        CGFloat t = MAX(1, floor(CTFontGetUnderlineThickness(f) + 0.5));
+        CGContextSetFillColorWithColor(c, (__bridge CGColorRef)a[(__bridge NSString *)kCTForegroundColorAttributeName]);
+        if (under) CGContextFillRect(c, CGRectMake(origin.x + p.x, origin.y + up * (floor(CTFontGetUnderlinePosition(f)) - t), w, up * t));
+        if (strike) CGContextFillRect(c, CGRectMake(origin.x + p.x, origin.y + up * floor(CTFontGetXHeight(f) / 2), w, up * t));
+    }
+}
+
+void UIFDrawLine(CGContextRef c, CTLineRef line, CGPoint p, BOOL flipped, BOOL background, CGFloat below, CGFloat height) {
+    CGFloat up = flipped ? -1 : 1;
+    CGContextSaveGState(c);
+    CGContextSetTextMatrix(c, CGAffineTransformMakeScale(1, up));
+    for (id run in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTRunRef r = (__bridge CTRunRef)run;
+        NSDictionary *a = (__bridge NSDictionary *)CTRunGetAttributes(r);
+        if (!background) {
+            CGContextSetTextPosition(c, p.x, p.y);
+            CTRunDraw(r, c, CFRangeMake(0, 0));
+            continue;
+        }
+        id color = a[@"NSBackgroundColor"];
+        if (![color respondsToSelector:@selector(CGColor)]) continue;
+        CGPoint at = CGPointZero;
+        CTRunGetPositions(r, CFRangeMake(0, 1), &at);
+        CGContextSetFillColorWithColor(c, [(id)color CGColor]);
+        CGContextFillRect(c, CGRectMake(p.x + at.x, p.y - up * below, CTRunGetTypographicBounds(r, CFRangeMake(0, 0), NULL, NULL, NULL), up * height));
+    }
+    if (!background) Decorate(c, line, p, up);
+    CGContextRestoreGState(c);
 }

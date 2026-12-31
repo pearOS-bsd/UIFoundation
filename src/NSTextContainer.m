@@ -8,6 +8,10 @@
  */
 #import "NSTextContainer.h"
 
+@interface NSObject (UIFLayout)
+- (void)textContainerChangedGeometry:(NSTextContainer *)container;
+@end
+
 @implementation NSTextContainer {
     CGSize _size;
     CGFloat _lineFragmentPadding;
@@ -34,13 +38,13 @@
 - (instancetype)init { return [self initWithSize:CGSizeZero]; }
 
 - (CGSize)size { return _size; }
-- (void)setSize:(CGSize)v { _size = v; }
+- (void)setSize:(CGSize)v { _size = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
 - (CGFloat)lineFragmentPadding { return _lineFragmentPadding; }
-- (void)setLineFragmentPadding:(CGFloat)v { _lineFragmentPadding = v; }
+- (void)setLineFragmentPadding:(CGFloat)v { _lineFragmentPadding = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
 - (NSUInteger)maximumNumberOfLines { return _maximumLines; }
-- (void)setMaximumNumberOfLines:(NSUInteger)v { _maximumLines = v; }
+- (void)setMaximumNumberOfLines:(NSUInteger)v { _maximumLines = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
 - (NSLineBreakMode)lineBreakMode { return _lineBreakMode; }
-- (void)setLineBreakMode:(NSLineBreakMode)v { _lineBreakMode = v; }
+- (void)setLineBreakMode:(NSLineBreakMode)v { _lineBreakMode = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
 - (BOOL)widthTracksTextView { return _widthTracksTextView; }
 - (void)setWidthTracksTextView:(BOOL)v { _widthTracksTextView = v; }
 - (BOOL)heightTracksTextView { return _heightTracksTextView; }

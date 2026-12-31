@@ -25,9 +25,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class NSLayoutManager;
+
 @interface NSTextContainer : NSObject
 
 - (instancetype)initWithSize:(CGSize)size;
+
+@property (nullable, unsafe_unretained) NSLayoutManager *layoutManager;
 
 @property CGSize size;
 @property CGFloat lineFragmentPadding;

@@ -4,7 +4,8 @@
 #import "NSStringDrawing.h"
 
 /* option of UIFLayoutString only: a line is kept when its top is inside the height */
-enum { UIFPartialLines = 1 << 30 };
+enum { UIFPartialLines = 1 << 30,
+    UIFLayoutManagerLines = 1 << 29 };   /* the rules of NSLayoutManager: lines end at the right edge and keep their trailing space */
 
 typedef struct {
     CTLineRef line;             /* what is drawn (may be truncated or justified) */
@@ -13,6 +14,7 @@ typedef struct {
     CGFloat width;              /* used width: the trailing white space counts, up to the right edge */
     CGFloat ascent, height;     /* baseline is top + ascent */
     CGFloat leading;            /* added below the line with NSStringDrawingUsesFontLeading */
+    CGFloat before, lineSpacing, after;     /* paragraph spacing above; line and paragraph spacing below, when a line follows */
 } UIFLine;
 
 typedef struct { UIFLine *lines; NSUInteger count; CGFloat minX, maxX, height; } UIFLayout;
@@ -20,5 +22,7 @@ typedef struct { UIFLine *lines; NSUInteger count; CGFloat minX, maxX, height; }
 /* width and height <= 0: no limit.  Free the result with UIFLayoutFree. */
 UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat height, NSStringDrawingOptions options, NSUInteger maximumLines);
 void UIFLayoutFree(UIFLayout *layout);
+/* one line at its baseline, in the current graphics context: the backgrounds, or the glyphs with their underlines */
+void UIFDrawLine(CGContextRef c, CTLineRef line, CGPoint baseline, BOOL flipped, BOOL background, CGFloat below, CGFloat height);
 /* the line height and baseline of a font, as -[NSLayoutManager defaultLineHeightForFont:] computes them */
 void UIFFontLineMetrics(CTFontRef font, BOOL usesFontLeading, CGFloat *ascent, CGFloat *descent, CGFloat *leading);
