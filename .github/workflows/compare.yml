@@ -1,0 +1,15 @@
+name: compare
+on:
+  push:
+    paths: ['src/**', 'test/**', 'tools/**', '.github/workflows/compare.yml']
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apple's UIFoundation and ours, same probe programs, empty diff
+        run: sh tools/mac-diff.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: compare, path: out }
