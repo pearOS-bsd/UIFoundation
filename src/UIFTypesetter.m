@@ -5,10 +5,26 @@
 #import "UIFTypesetter.h"
 #import "NSParagraphStyle.h"
 #import "NSTextTab.h"
+#import "NSTextAttachment.h"
+#import "NSShadow.h"
 
 @interface NSObject (UIFColor)
 - (CGColorRef)CGColor;
+- (CGSize)size;
+- (CGImageRef)CGImageForProposedRect:(CGRect *)rect context:(id)context hints:(NSDictionary *)hints;
 @end
+
+/* where an attachment goes, from the baseline: its bounds, the size of its image when they are empty; 1 wide without contents */
+static CGRect AttachmentBounds(NSTextAttachment *a) {
+    if (!a.contents && !a.image && !a.fileWrapper) return CGRectMake(0, 0, 1, 0);
+    CGRect r = a.bounds;
+    if (CGRectIsEmpty(r) && [a.image respondsToSelector:@selector(size)]) r.size = [a.image size];
+    return r;
+}
+static void DelegateFree(void *p) { free(p); }
+static CGFloat DelegateAscent(void *p) { CGRect *r = p; return MAX(CGRectGetMaxY(*r), 0); }
+static CGFloat DelegateDescent(void *p) { CGRect *r = p; return MAX(-r->origin.y, 0); }
+static CGFloat DelegateWidth(void *p) { CGRect *r = p; return r->size.width; }
 
 static BOOL LeavesItsBox(CTFontRef font, CGFloat ascent, CGFloat descent, CGFloat leading) {
     CTFontTableTag stat = 'STAT';
@@ -45,6 +61,14 @@ static NSAttributedString *ForCoreText(NSAttributedString *string) {
         id color = a[@"NSColor"];
         CGColorRef cg = [color respondsToSelector:@selector(CGColor)] ? [(id)color CGColor] : black;
         [m addAttribute:(__bridge NSString *)kCTForegroundColorAttributeName value:(__bridge id)cg range:r];
+        NSTextAttachment *attachment = a[@"NSAttachment"];
+        for (NSUInteger i = r.location; attachment && i < NSMaxRange(r); i++) {
+            if ([string.string characterAtIndex:i] != 0xFFFC) continue;
+            CGRect *bounds = malloc(sizeof *bounds);
+            *bounds = AttachmentBounds(attachment);
+            CTRunDelegateCallbacks callbacks = { kCTRunDelegateVersion1, DelegateFree, DelegateAscent, DelegateDescent, DelegateWidth };
+            [m addAttribute:(__bridge NSString *)kCTRunDelegateAttributeName value:CFBridgingRelease(CTRunDelegateCreate(&callbacks, bounds)) range:NSMakeRange(i, 1)];
+        }
         NSParagraphStyle *p = a[@"NSParagraphStyle"];
         if (!p) return;
         NSMutableArray *tabs = [NSMutableArray array];
@@ -163,6 +187,12 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
             ascent = MAX(ascent, a1 + MAX(offset, 0));
             descent = MAX(descent, d1 + MAX(-offset, 0));
             leading = MAX(leading, l1);
+            NSTextAttachment *attachment = a[@"NSAttachment"];
+            if (attachment) {
+                CGRect r = AttachmentBounds(attachment);
+                ascent = MAX(ascent, CGRectGetMaxY(r));
+                descent = MAX(descent, -r.origin.y);
+            }
             i = NSMaxRange(run);
         }
         CGFloat h = ascent + descent;
@@ -266,8 +296,26 @@ void UIFDrawLine(CGContextRef c, CTLineRef line, CGPoint p, BOOL flipped, BOOL b
         CTRunRef r = (__bridge CTRunRef)run;
         NSDictionary *a = (__bridge NSDictionary *)CTRunGetAttributes(r);
         if (!background) {
-            CGContextSetTextPosition(c, p.x, p.y);
-            CTRunDraw(r, c, CFRangeMake(0, 0));
+            NSShadow *shadow = a[@"NSShadow"];
+            CGContextSaveGState(c);
+            if (shadow) CGContextSetShadowWithColor(c, shadow.shadowOffset, shadow.shadowBlurRadius,
+                [shadow.shadowColor respondsToSelector:@selector(CGColor)] ? [(id)shadow.shadowColor CGColor] : NULL);
+            NSTextAttachment *attachment = a[@"NSAttachment"];
+            id image = attachment.image;
+            if (attachment && [image respondsToSelector:@selector(CGImageForProposedRect:context:hints:)]) {
+                CGPoint at = CGPointZero;
+                CTRunGetPositions(r, CFRangeMake(0, 1), &at);
+                CGRect b = AttachmentBounds(attachment);
+                CGImageRef cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
+                /* images are drawn bottom up: turn the context over around the attachment in a flipped one */
+                CGContextTranslateCTM(c, p.x + at.x + b.origin.x, p.y + up * b.origin.y);
+                CGContextScaleCTM(c, 1, up);
+                if (cg) CGContextDrawImage(c, CGRectMake(0, 0, b.size.width, b.size.height), cg);
+            } else if (!attachment) {
+                CGContextSetTextPosition(c, p.x, p.y);
+                CTRunDraw(r, c, CFRangeMake(0, 0));
+            }
+            CGContextRestoreGState(c);
             continue;
         }
         id color = a[@"NSBackgroundColor"];

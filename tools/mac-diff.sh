@@ -10,7 +10,7 @@ for s in src/*.m; do
 	clang $arc -Wno-nullability-completeness -c -o $o $s || exit 1; objs="$objs $o"
 done
 clang -dynamiclib -o out/libUIFoundation.dylib $objs -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -install_name "$PWD/out/libUIFoundation.dylib" || exit 1
-for t in ${@:-constants font stringdraw layout}; do
+for t in ${@:-constants font stringdraw layout rich}; do
 	case $t in
 	constants)
 		clang -fobjc-arc -framework Foundation -o out/constprobe test/constprobe.m || exit 1

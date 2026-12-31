@@ -55,3 +55,10 @@
 }
 
 @end
+
+@implementation NSAttributedString (NSAttributedStringAttachmentConveniences)
++ (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)attachment {
+    unichar c = 0xFFFC;
+    return [[self alloc] initWithString:[NSString stringWithCharacters:&c length:1] attributes:@{@"NSAttachment": attachment}];
+}
+@end

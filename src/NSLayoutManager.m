@@ -4,6 +4,7 @@
 #import "NSLayoutManager.h"
 #import "NSParagraphStyle.h"
 #import "UIFTypesetter.h"
+#import "NSTextAttachment.h"
 
 @protocol UIFLayoutContext
 + (id)currentContext;
@@ -247,7 +248,11 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
     const Fragment *f = [self fragmentOfGlyph:g];
     if (!f) return CGPointZero;
     CGFloat x = f->x + _glyphs[g].x, width = _containers[f->container].size.width;
-    return CGPointMake(width > 0 ? MIN(x, width) : x, f->baseline);
+    NSTextAttachment *attachment = [_textStorage.string characterAtIndex:_glyphs[g].character] == 0xFFFC
+        ? [_textStorage attribute:@"NSAttachment" atIndex:_glyphs[g].character effectiveRange:NULL] : nil;
+    /* an attachment's glyph is where its own bounds put it */
+    CGFloat lift = attachment.contents || attachment.image || attachment.fileWrapper ? attachment.bounds.origin.y : 0;
+    return CGPointMake(width > 0 ? MIN(x, width) : x, f->baseline - lift);
 }
 - (CGRect)extraLineFragmentRect { [self layout]; return _extra; }
 - (CGRect)extraLineFragmentUsedRect { [self layout]; return _extraUsed; }

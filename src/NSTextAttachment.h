@@ -42,4 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+@interface NSAttributedString (NSAttributedStringAttachmentConveniences)
++ (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)attachment;
+@end
+
 NS_ASSUME_NONNULL_END
