@@ -796,7 +796,7 @@ static NSError *Corrupt(void) { return [NSError errorWithDomain:NSCocoaErrorDoma
     return [self initWithAttributedString:s];
 }
 - (instancetype)initWithRTFDFileWrapper:(NSFileWrapper *)wrapper documentAttributes:(NSDictionary<NSAttributedStringDocumentAttributeKey, id> * _Nullable __autoreleasing * _Nullable)attributes {
-    NSData *text = wrapper.directory ? wrapper.fileWrappers[@"TXT.rtf"].regularFileContents : nil;
+    NSData *text = wrapper.directory ? ((NSFileWrapper *)wrapper.fileWrappers[@"TXT.rtf"]).regularFileContents : nil;
     NSAttributedString *s = text ? Read(text, wrapper) : nil;
     if (!s) return nil;
     if (attributes) *attributes = @{@"DocumentType": @"NSRTFD"};

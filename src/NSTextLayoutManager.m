@@ -327,7 +327,7 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
             bottom = MAX(bottom, CGRectGetMaxY(b));
         }
         f->_frame = CGRectMake(pad + minX, y, wide, bottom + (separated && used == count ? style.paragraphSpacing : 0));
-        if (full && covered < length && f->_lines.lastObject->_contentsEnd == covered) f->_lines.lastObject->_contentsEnd = covered - 1;
+        if (full && covered < length && ((NSTextLineFragment *)f->_lines.lastObject)->_contentsEnd == covered) ((NSTextLineFragment *)f->_lines.lastObject)->_contentsEnd = covered - 1;
         if (full && covered < length) [f uifSetRange:Span(start, start + covered)];
         [f uifLaidOut];
         f->_gap = gap;

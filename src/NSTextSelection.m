@@ -32,7 +32,7 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
     NSTextSelection *s = o;
     return s == self || ([s isKindOfClass:[NSTextSelection class]] && [s.textRanges isEqual:_textRanges] && s.affinity == _affinity && s.granularity == _granularity);
 }
-- (NSUInteger)hash { return _textRanges.firstObject.hash; }
+- (NSUInteger)hash { return [_textRanges.firstObject hash]; }
 @end
 
 /* the word, sentence or paragraph ranges of a string, in order */
@@ -143,7 +143,7 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     NSTextSelectionAffinity affinity;
     NSUInteger at = [(NSTextLayoutManager *)_textSelectionDataSource uifIndexForPoint:point affinity:&affinity];
     NSTextRange *range = Span(at, at);
-    NSTextRange *anchor = anchors.firstObject.textRanges.firstObject;
+    NSTextRange *anchor = ((NSTextSelection *)anchors.firstObject).textRanges.firstObject;
     if (anchor) range = Span(MIN(at, (NSUInteger)IndexOf(anchor.location)), MAX(at, (NSUInteger)IndexOf(anchor.endLocation)));
     return @[ [[NSTextSelection alloc] initWithRange:range affinity:affinity granularity:NSTextSelectionGranularityCharacter] ];
 }
