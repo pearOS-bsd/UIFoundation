@@ -168,7 +168,7 @@ typedef NS_ENUM(NSInteger, NSTextSelectionNavigationDestination) {
     NSTextSelectionNavigationDestinationCharacter, NSTextSelectionNavigationDestinationWord, NSTextSelectionNavigationDestinationLine,
     NSTextSelectionNavigationDestinationSentence, NSTextSelectionNavigationDestinationParagraph, NSTextSelectionNavigationDestinationContainer,
     NSTextSelectionNavigationDestinationDocument };
-typedef NSUInteger NSTextSelectionNavigationModifier;
+typedef NS_OPTIONS(NSUInteger, NSTextSelectionNavigationModifier) { NSTextSelectionNavigationModifierExtend = 1, NSTextSelectionNavigationModifierVisual = 2, NSTextSelectionNavigationModifierMultiple = 4 };
 
 @interface NSTextSelectionNavigation : NSObject
 - (instancetype)initWithDataSource:(id)dataSource;
@@ -206,7 +206,9 @@ typedef NSUInteger NSTextSelectionNavigationModifier;
 - (NSString *)uifString;
 - (NSRange)uifLineRangeAt:(NSUInteger)index contentsEnd:(NSUInteger *)contentsEnd;
 - (CGFloat)uifXOfCharacter:(NSUInteger)index;
-- (NSUInteger)uifIndexByMovingFrom:(NSUInteger)index lines:(NSInteger)delta;
+/* the location a line above or below, nearest to x (a caret x in container coordinates) */
+- (NSUInteger)uifIndexByMovingFrom:(NSUInteger)index lines:(NSInteger)delta x:(CGFloat)x;
+- (NSUInteger)uifIndexFrom:(NSUInteger)index atX:(CGFloat)x;
 - (NSUInteger)uifIndexForPoint:(CGPoint)point affinity:(NSTextSelectionAffinity *)affinity;
 @end
 NS_ASSUME_NONNULL_END

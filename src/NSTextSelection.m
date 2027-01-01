@@ -26,6 +26,7 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
     NSTextSelection *s = [[NSTextSelection alloc] initWithRanges:ranges affinity:_affinity granularity:_granularity];
     s.typingAttributes = _typingAttributes;
     s.logical = _logical;
+    s.anchorPositionOffset = _anchorPositionOffset;
     return s;
 }
 - (BOOL)isEqual:(id)o {
@@ -71,6 +72,8 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     case NSTextSelectionNavigationDestinationLine: {
         NSUInteger end = 0;
         NSRange line = [m uifLineRangeAt:forward ? at : at ? at - 1 : 0 contentsEnd:&end];
+        /* already at its end: the end of the next line */
+        if (forward && at == end && at < length) [m uifLineRangeAt:NSMaxRange(line) contentsEnd:&end];
         return forward ? MAX(end, at) : line.location;
     }
     case NSTextSelectionNavigationDestinationParagraph:
@@ -88,6 +91,14 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     destination:(NSTextSelectionNavigationDestination)destination extending:(BOOL)extending confined:(BOOL)confined {
     NSTextRange *range = selection.textRanges.firstObject;
     if (!range) return nil;
+    /* confined: every location is the boundary of a character, so a move by character stays where it is, except away from
+     * either end of the text */
+    NSUInteger where = IndexOf(range.location), total = [(NSTextLayoutManager *)_textSelectionDataSource uifString].length;
+    BOOL ahead = direction == NSTextSelectionNavigationDirectionForward || direction == NSTextSelectionNavigationDirectionRight;
+    if (confined && !extending && destination == NSTextSelectionNavigationDestinationCharacter && direction < NSTextSelectionNavigationDirectionUp &&
+        !(ahead ? where == 0 : where == total))
+        return [[NSTextSelection alloc] initWithRange:[[NSTextRange alloc] initWithLocation:range.location] affinity:NSTextSelectionAffinityDownstream
+                                          granularity:NSTextSelectionGranularityCharacter];
     BOOL forward = direction == NSTextSelectionNavigationDirectionForward || direction == NSTextSelectionNavigationDirectionRight || direction == NSTextSelectionNavigationDirectionDown;
     NSUInteger a = IndexOf(range.location), b = IndexOf(range.endLocation), to, at;
     BOOL vertical = direction >= NSTextSelectionNavigationDirectionUp;
@@ -95,19 +106,35 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     NSUInteger anchor = selection.uifAnchor ? selection.uifAnchor.unsignedIntegerValue : a;
     if (extending) at = anchor == b && a != b ? a : b;
     else at = !forward || (vertical && destination == NSTextSelectionNavigationDestinationCharacter) ? a : b;
-    if (vertical && destination == NSTextSelectionNavigationDestinationCharacter)
-        to = [(NSTextLayoutManager *)_textSelectionDataSource uifIndexByMovingFrom:at lines:forward ? 1 : -1];
-    else if (!extending && a != b && destination == NSTextSelectionNavigationDestinationCharacter)
-        to = at;        /* a move collapses a selection to its end */
-    else
-        to = [self from:at forward:forward destination:destination];
+    /* up and down: the column is the caret's, or the one kept from the move that ran off the first or last line */
+    CGFloat column = selection.anchorPositionOffset;
+    BOOL upstream = forward && destination == NSTextSelectionNavigationDestinationLine;
+    if (vertical && destination == NSTextSelectionNavigationDestinationCharacter) {
+        NSTextLayoutManager *m = _textSelectionDataSource;
+        NSUInteger length = [m uifString].length, end = 0, edge = forward ? length : 0;
+        CGFloat x = column > 0 ? column : [m uifXOfCharacter:at];
+        to = [m uifIndexByMovingFrom:at lines:forward ? 1 : -1 x:x];
+        NSRange line = [m uifLineRangeAt:to contentsEnd:&end];
+        upstream = to == end && to != line.location && to != at;
+        if (to == edge && to != at && [m uifLineRangeAt:at contentsEnd:NULL].location == [m uifLineRangeAt:edge contentsEnd:NULL].location)
+            column = [m uifXOfCharacter:edge];      /* there was no line to go to */
+    } else {
+        column = 0;
+        if (!extending && a != b && destination == NSTextSelectionNavigationDestinationCharacter)
+            to = at;        /* a move collapses a selection to its end */
+        else
+            to = [self from:at forward:forward destination:destination];
+        upstream = upstream && to != at;
+    }
     NSTextRange *result = !extending ? Span(to, to)
         : destination >= NSTextSelectionNavigationDestinationLine ? Span(MIN(a, to), MAX(b, to))        /* a line and more: all stays selected */
         : Span(MIN(anchor, to), MAX(anchor, to));
-    BOOL upstream = forward && destination == NSTextSelectionNavigationDestinationLine;
     NSTextSelection *moved = [[NSTextSelection alloc] initWithRange:result affinity:upstream ? NSTextSelectionAffinityUpstream : NSTextSelectionAffinityDownstream
                                                         granularity:NSTextSelectionGranularityCharacter];
-    if (extending) moved.uifAnchor = @(anchor);
+    /* extending up into the start of the text: the selection is anchored at that start afterwards */
+    BOOL ranOff = vertical && destination == NSTextSelectionNavigationDestinationCharacter && !forward && to == 0;
+    if (extending && !ranOff) moved.uifAnchor = @(anchor);
+    moved.anchorPositionOffset = extending ? 0 : column;
     return moved;
 }
 
@@ -120,13 +147,25 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     case NSTextSelectionGranularityCharacter:
         if (a < s.length) found = [s rangeOfComposedCharacterSequencesForRange:NSMakeRange(a, MAX(b - a, 1))];
         break;
-    case NSTextSelectionGranularityWord:
-    case NSTextSelectionGranularitySentence: {
-        BOOL word = granularity == NSTextSelectionGranularityWord;
-        Units(s, word ? NSStringEnumerationByWords : NSStringEnumerationBySentences, ^(NSRange content, NSRange whole) {
-            NSRange r = word ? content : whole;
-            if (NSLocationInRange(a, r)) found = r;
+    case NSTextSelectionGranularityWord: {
+        __block BOOL word = NO;
+        Units(s, NSStringEnumerationByWords, ^(NSRange content, NSRange whole) {
+            if (NSLocationInRange(a, content)) { found = content; word = YES; }
         });
+        if (!word && a < s.length) found = [s rangeOfComposedCharacterSequenceAtIndex:a];    /* between words: the character there */
+        break;
+    }
+    case NSTextSelectionGranularitySentence:
+        Units(s, NSStringEnumerationBySentences, ^(NSRange content, NSRange whole) {
+            if (NSLocationInRange(a, whole)) found = whole;
+        });
+        break;
+    case NSTextSelectionGranularityLine: {
+        /* a line that wraps has no line range on macOS; one that ends in a newline (or ends the text) has */
+        NSUInteger end = 0;
+        NSRange line = [(NSTextLayoutManager *)_textSelectionDataSource uifLineRangeAt:a contentsEnd:&end];
+        if (!(a < s.length && (end < NSMaxRange(line) || NSMaxRange(line) == s.length))) return selection;
+        found = line;
         break;
     }
     case NSTextSelectionGranularityParagraph:
@@ -135,16 +174,29 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     default:
         return selection;
     }
-    return [[NSTextSelection alloc] initWithRange:Span(found.location, NSMaxRange(found)) affinity:selection.affinity granularity:granularity];
+    return [[NSTextSelection alloc] initWithRange:Span(found.location, NSMaxRange(found)) affinity:NSTextSelectionAffinityDownstream granularity:granularity];
 }
 
 - (NSArray<NSTextSelection *> *)textSelectionsInteractingAtPoint:(CGPoint)point inContainerAtLocation:(id<NSTextLocation>)containerLocation
     anchors:(NSArray<NSTextSelection *> *)anchors modifiers:(NSTextSelectionNavigationModifier)modifiers selecting:(BOOL)selecting bounds:(CGRect)bounds {
+    NSTextLayoutManager *m = _textSelectionDataSource;
     NSTextSelectionAffinity affinity;
-    NSUInteger at = [(NSTextLayoutManager *)_textSelectionDataSource uifIndexForPoint:point affinity:&affinity];
-    NSTextRange *range = Span(at, at);
+    NSUInteger at = [m uifIndexForPoint:point affinity:&affinity], from = at, to = at;
     NSTextRange *anchor = ((NSTextSelection *)anchors.firstObject).textRanges.firstObject;
-    if (anchor) range = Span(MIN(at, (NSUInteger)IndexOf(anchor.location)), MAX(at, (NSUInteger)IndexOf(anchor.endLocation)));
-    return @[ [[NSTextSelection alloc] initWithRange:range affinity:affinity granularity:NSTextSelectionGranularityCharacter] ];
+    BOOL visual = (modifiers & NSTextSelectionNavigationModifierVisual) != 0;
+    CGFloat offset = visual ? point.x : [m uifXOfCharacter:at];
+    /* without a modifier the anchors are not used */
+    if (anchor && (modifiers & (NSTextSelectionNavigationModifierExtend | NSTextSelectionNavigationModifierVisual))) {
+        NSUInteger start = IndexOf(anchor.location);
+        /* visual: a column selection, which stays on the anchor's line */
+        NSUInteger end = visual ? [m uifIndexFrom:start atX:point.x] : at;
+        from = MIN(start, end); to = MAX(start, end);
+        affinity = !visual && end < start ? NSTextSelectionAffinityUpstream : NSTextSelectionAffinityDownstream;
+        if (from != to) offset = [m uifXOfCharacter:start];
+    }
+    NSTextSelection *found = [[NSTextSelection alloc] initWithRange:Span(from, to) affinity:affinity granularity:NSTextSelectionGranularityCharacter];
+    found.anchorPositionOffset = offset;
+    found.transient = selecting;
+    return @[ found ];
 }
 @end

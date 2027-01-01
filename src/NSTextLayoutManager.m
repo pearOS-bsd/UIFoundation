@@ -622,12 +622,17 @@ static CGFloat XOf(const Row *row, NSTextLineFragment *line, NSUInteger index) {
     }
     return best;
 }
-- (NSUInteger)uifIndexByMovingFrom:(NSUInteger)index lines:(NSInteger)delta {
+/* on the line of index, the location nearest to x */
+- (NSUInteger)uifIndexFrom:(NSUInteger)index atX:(CGFloat)x {
+    NSUInteger i = [self uifRowOf:index];
+    return i == NSNotFound ? index : [self uifIndexInRow:i atX:x];
+}
+- (NSUInteger)uifIndexByMovingFrom:(NSUInteger)index lines:(NSInteger)delta x:(CGFloat)x {
     NSUInteger i = [self uifRowOf:index];
     if (i == NSNotFound) return index;
     if (delta < 0 && i == 0) return 0;
     if (delta > 0 && i + 1 >= _rowLines.count) return [self uifString].length;
-    return [self uifIndexInRow:i + delta atX:[self uifXOfCharacter:index]];
+    return [self uifIndexInRow:i + delta atX:x];
 }
 - (NSUInteger)uifIndexForPoint:(CGPoint)point affinity:(NSTextSelectionAffinity *)affinity {
     [self uifLayout];
