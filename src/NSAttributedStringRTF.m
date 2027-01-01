@@ -75,6 +75,19 @@ static NSString *RTFFontClass(NSString *family) {
     return (family ? table[family] : nil) ?: @"fnil";
 }
 
+/* +[NSRTFWriter cocoaVersion] (decompiled, macOS 26.7.2): the default _NSRTFWriterCocoaVersion when it is at least 1, else UIFoundation's version
+ * number (CFBundleVersion of the framework of the system; 0 where it is not installed) plus 1851 */
+static long CocoaVersion(void) {
+    static long version;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        double v = [[[NSUserDefaults standardUserDefaults] objectForKey:@"_NSRTFWriterCocoaVersion"] doubleValue];
+        if (v < 1) v = [[NSDictionary dictionaryWithContentsOfFile:@"/System/Library/PrivateFrameworks/UIFoundation.framework/Resources/Info.plist"][@"CFBundleVersion"] doubleValue] + 1851;
+        version = (long)v;
+    });
+    return version;
+}
+
 static int FontIndex(UIFRTFWriter *w, CTFontRef font) {
     NSString *name = CFBridgingRelease(CTFontCopyPostScriptName(font));
     NSUInteger i = [w->fontNames indexOfObject:name];
@@ -220,7 +233,7 @@ static NSData *Write(NSAttributedString *string) {
         }
         at = next;
     }
-    NSMutableString *out = [NSMutableString stringWithString:@"{\\rtf1\\ansi\\ansicpg1252\\cocoartf2870\n\\cocoatextscaling0\\cocoaplatform0{\\fonttbl"];
+    NSMutableString *out = [NSMutableString stringWithFormat:@"{\\rtf1\\ansi\\ansicpg1252\\cocoartf%ld\n\\cocoatextscaling0\\cocoaplatform0{\\fonttbl", CocoaVersion()];
     [out appendFormat:@"%@}\n{\\colortbl;\\red255\\green255\\blue255;%@}\n{\\*\\expandedcolortbl;;%@}\n%@}", w->fonts, w->colors, w->expanded, w->body];
     return [out dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:YES];
 }
