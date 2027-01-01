@@ -60,16 +60,28 @@ static int ColorIndex(UIFRTFWriter *w, id color) {
     return (int)i + 2;
 }
 
+/* The RTF class of a font family, as -[NSRTFWriter writeFontTable] finds it (decompiled, macOS 26.7.2): by name only, from five names of its own
+ * and the lists of NSRTFFontFamilyMappings.plist in UIFoundation's resources (a file of the system, read where it is installed); else fnil. */
+static NSString *RTFFontClass(NSString *family) {
+    static NSDictionary *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *d = [@{@"Times-Roman": @"froman", @"Helvetica": @"fswiss", @"Courier": @"fmodern", @"Ohlfs": @"fmodern", @"Symbol": @"ftech"} mutableCopy];
+        NSDictionary *file = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/PrivateFrameworks/UIFoundation.framework/Resources/NSRTFFontFamilyMappings.plist"];
+        for (NSString *kind in @[@"roman", @"swiss", @"modern", @"script", @"decor", @"tech", @"bidi"])
+            for (NSString *name in file[kind]) d[name] = [@"f" stringByAppendingString:kind];
+        table = d;
+    });
+    return (family ? table[family] : nil) ?: @"fnil";
+}
+
 static int FontIndex(UIFRTFWriter *w, CTFontRef font) {
     NSString *name = CFBridgingRelease(CTFontCopyPostScriptName(font));
     NSUInteger i = [w->fontNames indexOfObject:name];
     if (i != NSNotFound) return (int)i;
     i = w->fontNames.count;
     [w->fontNames addObject:name];
-    CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(font);
-    uint32_t class = traits & kCTFontTraitClassMask;
-    NSString *family = (traits & kCTFontTraitMonoSpace) ? @"fmodern" : class == (uint32_t)kCTFontClassSansSerif ? @"fswiss"
-        : class && class <= (uint32_t)kCTFontClassSlabSerifs ? @"froman" : @"fnil";
+    NSString *family = RTFFontClass(CFBridgingRelease(CTFontCopyFamilyName(font)));
     [w->fonts appendFormat:@"\\f%lu\\%@\\fcharset0 %@;", i, family, name];
     if (i % 3 == 2) [w->fonts appendString:@"\n"];
     return (int)i;
