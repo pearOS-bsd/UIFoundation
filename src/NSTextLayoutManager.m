@@ -86,8 +86,20 @@
 }
 @end
 
+@interface NSTextLayoutManager (UIFRendering)
+- (void)uifWillDraw:(NSTextLayoutFragment *)fragment;
+- (CTLineRef)uifCopyLine:(NSTextLineFragment *)line of:(NSTextLayoutFragment *)fragment CF_RETURNS_RETAINED;
+- (void)uifDrawRenderingBackground:(NSTextLineFragment *)line of:(NSTextLayoutFragment *)fragment at:(CGPoint)base inContext:(CGContextRef)context;
+@end
+
+@protocol UIFColor
+- (CGColorRef)CGColor;
+@end
+
 @implementation NSTextLayoutFragment {
 @public
+    CGFloat _gap;               /* the line spacing below its last line */
+    BOOL _validated;            /* the renderingAttributesValidator has seen it */
     NSMutableArray<NSTextLineFragment *> *_lines;
     CGRect _frame;
     NSUInteger _start;          /* in the document */
@@ -114,11 +126,23 @@
     }
     return all;
 }
-- (void)invalidateLayout { [_lines removeAllObjects]; _frame = CGRectZero; _state = NSTextLayoutFragmentStateNone; }
+- (void)invalidateLayout { [_lines removeAllObjects]; _frame = CGRectZero; _state = NSTextLayoutFragmentStateNone; _validated = NO; }
+/* after -invalidateLayoutForRange: the frame stays */
+- (void)uifForget { [_lines removeAllObjects]; _state = NSTextLayoutFragmentStateNone; _validated = NO; }
 - (void)uifSetRange:(NSTextRange *)range { _rangeInElement = range; }
 - (void)uifLaidOut { _state = NSTextLayoutFragmentStateLayoutAvailable; }
 - (void)drawAtPoint:(CGPoint)point inContext:(CGContextRef)context {
-    for (NSTextLineFragment *l in _lines) [l drawAtPoint:CGPointMake(point.x + l->_bounds.origin.x, point.y + l->_bounds.origin.y) inContext:context];
+    [_manager uifWillDraw:self];
+    for (NSTextLineFragment *l in _lines) {
+        CGPoint at = CGPointMake(point.x + l->_bounds.origin.x, point.y + l->_bounds.origin.y);
+        CTLineRef plain = l->_line, drawn = [_manager uifCopyLine:l of:self];
+        if (drawn) {
+            l->_line = drawn;
+            [_manager uifDrawRenderingBackground:l of:self at:CGPointMake(at.x + l->_origin.x, at.y + l->_origin.y) inContext:context];
+        }
+        [l drawAtPoint:at inContext:context];
+        if (drawn) { l->_line = plain; CFRelease(drawn); }
+    }
 }
 @end
 
@@ -149,7 +173,11 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
     NSMutableArray<NSTextLineFragment *> *_rowLines;
     CGRect _usage;
     CGFloat _keptWidth;
-    BOOL _valid;
+    BOOL _valid;                /* every paragraph is laid out */
+    BOOL _laid;                 /* something is */
+    BOOL _full;                 /* the container has no room for the rest */
+    NSMapTable *_cache;         /* paragraph -> its fragment */
+    NSMutableAttributedString *_rendering;      /* the rendering attributes, on a string as long as the text */
 }
 @synthesize textViewportLayoutController = _viewport, textSelectionNavigation = _navigation, textContainer = _container;
 
@@ -160,6 +188,7 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
         _fragments = [NSMutableArray array];
         _rows = [NSMutableData data];
         _rowLines = [NSMutableArray array];
+        _cache = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
     }
     return self;
 }
@@ -185,16 +214,23 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
 }
 - (void)textContainerChangedGeometry:(NSTextContainer *)container { [self uifInvalidate]; }
 - (void)setUsesFontLeading:(BOOL)v { _usesFontLeading = v; [self uifInvalidate]; }
-- (void)uifInvalidate { _valid = NO; _keptWidth = 0; }
+- (void)uifInvalidate {
+    for (NSTextLayoutFragment *f in _cache.objectEnumerator) [f invalidateLayout];
+    _valid = NO; _laid = NO; _keptWidth = 0;
+}
 /* after an edit of a part of the text the width already used stays */
 - (void)uifInvalidateKeepingWidth:(BOOL)keep {
-    CGFloat width = keep ? MAX(_keptWidth, _valid ? _usage.size.width : 0) : 0;
-    [self uifInvalidate];
+    CGFloat width = keep ? MAX(_keptWidth, _laid ? _usage.size.width : 0) : 0;
+    if (!keep) [self uifInvalidate];
+    _valid = NO;        /* unchanged paragraphs keep their fragments, and those their places */
     _keptWidth = width;
 }
 - (NSTextRange *)documentRange { return _textContentManager.documentRange ?: Span(0, 0); }
 
-- (void)uifLayout {
+- (void)uifLayout { [self uifLayoutThrough:NSUIntegerMax maxY:CGFLOAT_MAX stack:YES]; }
+/* lays out the paragraphs up to the one of number `through`, or until maxY is passed; those laid out before move up or down
+ * to follow the ones before them, except in an enumeration that ensures layout, where they keep their places */
+- (void)uifLayoutThrough:(NSUInteger)through maxY:(CGFloat)limit stack:(BOOL)stack {
     if (_valid) return;
     [_fragments removeAllObjects];
     [_rowLines removeAllObjects];
@@ -203,20 +239,17 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
     NSTextContainer *tc = _container;
     NSTextContentManager *content = _textContentManager;
     if (!tc || !content) return;
-    _valid = YES;
     CGFloat pad = tc.lineFragmentPadding, width = tc.size.width, height = tc.size.height;
     CGFloat room = width > 0 && width < CGFLOAT_MAX / 2 ? MAX(width - 2 * pad, 1) : 0;
     NSUInteger maximum = tc.maximumNumberOfLines;
-    NSMutableArray<NSTextParagraph *> *paragraphs = [NSMutableArray array];
-    [content enumerateTextElementsFromLocation:nil options:0 usingBlock:^BOOL(NSTextElement *e) {
-        if ([e isKindOfClass:[NSTextParagraph class]]) [paragraphs addObject:(NSTextParagraph *)e];
-        return YES;
-    }];
+    NSMutableArray<NSTextParagraph *> *paragraphs = [self uifParagraphs];
+    if (maximum || _full)       /* a limited container: what fits depends on all that is before */
+        for (NSTextLayoutFragment *f in _cache.objectEnumerator) [f uifForget];
     NSCharacterSet *separators = [NSCharacterSet characterSetWithCharactersInString:@"\n\r\u2029"];
     __block CGFloat y = 0;
     CGFloat gap = 0, previousBottom = 0;
     NSUInteger taken = 0;
-    BOOL full = NO;
+    BOOL full = NO, complete = YES;
     for (NSUInteger p = 0; p < paragraphs.count && !full; p++) {
         NSTextParagraph *paragraph = paragraphs[p];
         NSAttributedString *text = paragraph.attributedString;
@@ -224,13 +257,23 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
         NSUInteger length = s.length, start = IndexOf(paragraph.elementRange.location), contents = length;
         while (contents && [separators characterIsMember:[s characterAtIndex:contents - 1]]) contents--;
         BOOL separated = contents < length, last = p + 1 == paragraphs.count;
-        NSTextLayoutFragment *f = nil;
-        if ([_delegate respondsToSelector:@selector(textLayoutManager:textLayoutFragmentForLocation:inTextElement:)])
-            f = [_delegate textLayoutManager:self textLayoutFragmentForLocation:paragraph.elementRange.location inTextElement:paragraph];
-        if (!f) f = [[NSTextLayoutFragment alloc] initWithTextElement:paragraph range:paragraph.elementRange];
+        NSTextLayoutFragment *f = [self uifFragmentFor:paragraph];
+        if (f.state == NSTextLayoutFragmentStateLayoutAvailable && height > 0 && (stack ? y : f->_frame.origin.y) + f->_frame.size.height > height + 0.001) [f uifForget];
+        if (f.state == NSTextLayoutFragmentStateLayoutAvailable) {      /* laid out before: its place stays */
+            f->_start = start;
+            if (stack) f->_frame.origin.y = y;
+            [_fragments addObject:f];
+            [self uifAddRowsOf:f previous:&previousBottom];
+            taken += f->_lines.count;
+            gap = f->_gap;
+            y = CGRectGetMaxY(f->_frame);
+            continue;
+        }
+        if (p > through || y > limit) { complete = NO; continue; }
         [f->_lines removeAllObjects];
         f->_manager = self;
         f->_start = start;
+        f->_validated = NO;
         NSParagraphStyle *style = length ? [text attribute:@"NSParagraphStyle" atIndex:0 effectiveRange:NULL] : nil;
         NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0);
         BOOL flows = tc.exclusionPaths.count != 0;
@@ -272,7 +315,8 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
             taken++;
         }
         UIFLayoutFree(&l);
-        if (!used) break;
+        if (flows && covered < length) full = YES;        /* no room left beside the paths */
+        if (!used) { full = full || flows; break; }
         if (minX == CGFLOAT_MAX || flows) minX = 0;
         CGFloat wide = 0, bottom = 0;
         for (NSTextLineFragment *line in f->_lines) {
@@ -286,18 +330,14 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
         if (full && covered < length && f->_lines.lastObject->_contentsEnd == covered) f->_lines.lastObject->_contentsEnd = covered - 1;
         if (full && covered < length) [f uifSetRange:Span(start, start + covered)];
         [f uifLaidOut];
+        f->_gap = gap;
         [_fragments addObject:f];
-        for (NSTextLineFragment *line in f->_lines) {
-            NSRange c = line.characterRange;
-            CGRect r = CGRectOffset(line->_bounds, f->_frame.origin.x, y);
-            Row row = { start + c.location, start + NSMaxRange(c), start + line->_contentsEnd, r, line->_origin.y, f->_frame.origin.x, previousBottom };
-            [_rows appendBytes:&row length:sizeof row];
-            [_rowLines addObject:line];
-            previousBottom = CGRectGetMaxY(r);
-        }
+        [self uifAddRowsOf:f previous:&previousBottom];
         y = CGRectGetMaxY(f->_frame);
-        _usage = _fragments.count > 1 ? CGRectUnion(_usage, f->_frame) : f->_frame;
     }
+    _valid = complete && stack;
+    _full = full;
+    _laid = _fragments.count != 0 || !paragraphs.count;
     if (_fragments.count) _usage.size.width = MAX(_usage.size.width, _keptWidth);
     if (!paragraphs.count) {        /* the room of one line of the default font */
         CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 12, NULL);
@@ -308,10 +348,161 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
     }
 }
 
-- (CGRect)usageBoundsForTextContainer { return _valid ? _usage : CGRectZero; }
-- (void)ensureLayoutForRange:(NSTextRange *)range { [self uifLayout]; }
-- (void)ensureLayoutForBounds:(CGRect)bounds { [self uifLayout]; }
-- (void)invalidateLayoutForRange:(NSTextRange *)range { [self uifInvalidate]; }
+- (NSMutableArray<NSTextParagraph *> *)uifParagraphs {
+    NSMutableArray<NSTextParagraph *> *paragraphs = [NSMutableArray array];
+    [_textContentManager enumerateTextElementsFromLocation:nil options:0 usingBlock:^BOOL(NSTextElement *e) {
+        if ([e isKindOfClass:[NSTextParagraph class]]) [paragraphs addObject:(NSTextParagraph *)e];
+        return YES;
+    }];
+    return paragraphs;
+}
+/* one fragment for a paragraph, kept as long as the paragraph is */
+- (NSTextLayoutFragment *)uifFragmentFor:(NSTextParagraph *)paragraph {
+    NSTextLayoutFragment *f = [_cache objectForKey:paragraph];
+    if (!f) {
+        if ([_delegate respondsToSelector:@selector(textLayoutManager:textLayoutFragmentForLocation:inTextElement:)])
+            f = [_delegate textLayoutManager:self textLayoutFragmentForLocation:paragraph.elementRange.location inTextElement:paragraph];
+        if (!f) f = [[NSTextLayoutFragment alloc] initWithTextElement:paragraph range:paragraph.elementRange];
+        f->_manager = self;
+        [_cache setObject:f forKey:paragraph];
+    }
+    if (f.state != NSTextLayoutFragmentStateLayoutAvailable) [f uifSetRange:paragraph.elementRange];
+    else if (IndexOf(f.rangeInElement.location) != IndexOf(paragraph.elementRange.location)) {         /* the paragraph moved */
+        NSInteger length = IndexOf(f.rangeInElement.endLocation) - IndexOf(f.rangeInElement.location);
+        [f uifSetRange:Span(IndexOf(paragraph.elementRange.location), IndexOf(paragraph.elementRange.location) + length)];
+    }
+    f->_start = IndexOf(paragraph.elementRange.location);
+    return f;
+}
+- (void)uifAddRowsOf:(NSTextLayoutFragment *)f previous:(CGFloat *)previousBottom {
+    NSString *s = [self uifString];
+    for (NSTextLineFragment *line in f->_lines) {
+        NSRange c = line.characterRange;
+        CGRect r = CGRectOffset(line->_bounds, f->_frame.origin.x, f->_frame.origin.y);
+        Row row = { f->_start + c.location, MIN(f->_start + NSMaxRange(c), s.length), f->_start + line->_contentsEnd, r, line->_origin.y, f->_frame.origin.x, *previousBottom };
+        [_rows appendBytes:&row length:sizeof row];
+        [_rowLines addObject:line];
+        *previousBottom = CGRectGetMaxY(r);
+    }
+    _usage = _fragments.count > 1 ? CGRectUnion(_usage, f->_frame) : f->_frame;
+}
+
+- (CGRect)usageBoundsForTextContainer { return _laid ? _usage : CGRectZero; }
+/* the paragraphs up to the range, and the one that follows */
+- (void)ensureLayoutForRange:(NSTextRange *)range {
+    NSUInteger end = IndexOf(range.endLocation), n = 0;
+    for (NSTextParagraph *p in [self uifParagraphs]) {
+        if (end <= (NSUInteger)IndexOf(p.elementRange.endLocation)) break;
+        n++;
+    }
+    [self uifLayoutThrough:n + 1 maxY:CGFLOAT_MAX stack:YES];
+}
+- (void)ensureLayoutForBounds:(CGRect)bounds { [self uifLayoutThrough:NSUIntegerMax maxY:CGRectGetMaxY(bounds) stack:YES]; }
+- (void)invalidateLayoutForRange:(NSTextRange *)range {
+    NSUInteger a = IndexOf(range.location), b = IndexOf(range.endLocation);
+    for (NSTextLayoutFragment *f in _cache.objectEnumerator) {
+        if ((NSUInteger)IndexOf(f.rangeInElement.endLocation) <= a || (NSUInteger)IndexOf(f.rangeInElement.location) >= MAX(b, a + 1)) continue;
+        [f uifForget];
+        _valid = NO;
+    }
+}
+
+/* rendering attributes: drawing only, never layout */
+- (NSMutableAttributedString *)uifRendering {
+    NSUInteger length = [self uifString].length;
+    if (!_rendering) _rendering = [[NSMutableAttributedString alloc] init];
+    if (_rendering.length > length) [_rendering deleteCharactersInRange:NSMakeRange(length, _rendering.length - length)];
+    if (_rendering.length < length)
+        [_rendering appendAttributedString:[[NSAttributedString alloc] initWithString:[@"" stringByPaddingToLength:length - _rendering.length withString:@" " startingAtIndex:0] attributes:@{}]];
+    return _rendering;
+}
+- (void)uifEdited:(NSRange)range changeInLength:(NSInteger)delta {
+    if (!_rendering) return;
+    NSUInteger old = range.length - delta;
+    if (range.location + old > _rendering.length) return;
+    NSString *blank = [@"" stringByPaddingToLength:range.length withString:@" " startingAtIndex:0];
+    [_rendering replaceCharactersInRange:NSMakeRange(range.location, old) withAttributedString:[[NSAttributedString alloc] initWithString:blank attributes:@{}]];
+}
+- (NSRange)uifCharacters:(NSTextRange *)range {
+    NSUInteger length = [self uifRendering].length, a = MIN((NSUInteger)IndexOf(range.location), length), b = MIN((NSUInteger)IndexOf(range.endLocation), length);
+    return NSMakeRange(a, b > a ? b - a : 0);
+}
+- (void)addRenderingAttribute:(NSAttributedStringKey)key value:(id)value forTextRange:(NSTextRange *)range {
+    NSRange r = [self uifCharacters:range];
+    if (value) [_rendering addAttribute:key value:value range:r];
+    else [_rendering removeAttribute:key range:r];
+}
+- (void)removeRenderingAttribute:(NSAttributedStringKey)key forTextRange:(NSTextRange *)range {
+    NSRange r = [self uifCharacters:range];
+    [_rendering removeAttribute:key range:r];
+}
+- (void)setRenderingAttributes:(NSDictionary *)attributes forTextRange:(NSTextRange *)range {
+    NSRange r = [self uifCharacters:range];
+    [_rendering setAttributes:attributes range:r];
+}
+- (void)invalidateRenderingAttributesForTextRange:(NSTextRange *)range {
+    NSRange r = [self uifCharacters:range];
+    [_rendering setAttributes:@{} range:r];
+    for (NSTextLayoutFragment *f in _cache.objectEnumerator)
+        if (NSIntersectionRange(r, NSMakeRange(f->_start, [self uifLengthOf:f])).length) f->_validated = NO;
+}
+- (NSUInteger)uifLengthOf:(NSTextLayoutFragment *)f { return IndexOf(f.rangeInElement.endLocation) - IndexOf(f.rangeInElement.location); }
+- (void)setRenderingAttributesValidator:(void (^)(NSTextLayoutManager *, NSTextLayoutFragment *))validator {
+    _renderingAttributesValidator = [validator copy];
+    for (NSTextLayoutFragment *f in _cache.objectEnumerator) f->_validated = NO;
+}
+- (void)uifWillDraw:(NSTextLayoutFragment *)fragment {
+    if (!_renderingAttributesValidator || fragment->_validated) return;
+    fragment->_validated = YES;
+    _renderingAttributesValidator(self, fragment);
+}
+- (void)enumerateRenderingAttributesFromLocation:(id<NSTextLocation>)location reverse:(BOOL)reverse
+    usingBlock:(BOOL (NS_NOESCAPE ^)(NSTextLayoutManager *, NSDictionary *, NSTextRange *))block {
+    NSAttributedString *all = [[self uifRendering] copy];
+    NSUInteger length = all.length, at = MIN((NSUInteger)IndexOf(location), length);
+    while (reverse ? at > 0 : at < length) {
+        NSRange run;
+        NSDictionary *a = [all attributesAtIndex:reverse ? at - 1 : at longestEffectiveRange:&run inRange:reverse ? NSMakeRange(0, at) : NSMakeRange(at, length - at)];
+        at = reverse ? run.location : NSMaxRange(run);
+        if (a.count && !block(self, a, Span(run.location, NSMaxRange(run)))) return;
+    }
+}
+/* the line with the rendering attributes of its characters over those of the text, when it has any */
+- (CTLineRef)uifCopyLine:(NSTextLineFragment *)line of:(NSTextLayoutFragment *)fragment {
+    NSRange c = line.characterRange;
+    NSRange r = NSMakeRange(fragment->_start + c.location, c.length);
+    if (!c.length || NSMaxRange(r) > _rendering.length) return NULL;
+    __block BOOL any = NO;
+    NSMutableAttributedString *text = [[line.attributedString attributedSubstringFromRange:c] mutableCopy];
+    [_rendering enumerateAttributesInRange:r options:0 usingBlock:^(NSDictionary *a, NSRange run, BOOL *stop) {
+        if (!a.count) return;
+        any = YES;
+        NSMutableDictionary *drawn = [a mutableCopy];
+        [drawn removeObjectForKey:@"NSBackgroundColor"];      /* filled apart */
+        [drawn removeObjectForKey:@"NSUnderline"];            /* as Apple: a rendering attribute draws no underline */
+        [text addAttributes:drawn range:NSMakeRange(run.location - r.location, run.length)];
+    }];
+    if (!any) return NULL;
+    UIFLayout l = UIFLayoutString(text, 0, 0, NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines, 0);
+    CTLineRef made = l.count ? (CTLineRef)CFRetain(l.lines[0].line) : NULL;
+    UIFLayoutFree(&l);
+    return made;
+}
+- (void)uifDrawRenderingBackground:(NSTextLineFragment *)line of:(NSTextLayoutFragment *)fragment at:(CGPoint)base inContext:(CGContextRef)context {
+    NSRange c = line.characterRange;
+    NSRange r = NSMakeRange(fragment->_start + c.location, c.length);
+    CGFloat ascent = 0, descent = 0;
+    CTLineGetTypographicBounds(line->_line, &ascent, &descent, NULL);
+    [_rendering enumerateAttribute:@"NSBackgroundColor" inRange:r options:0 usingBlock:^(id color, NSRange run, BOOL *stop) {
+        if (![color respondsToSelector:@selector(CGColor)]) return;
+        CGFloat a = CTLineGetOffsetForStringIndex(line->_line, run.location - r.location, NULL);
+        CGFloat b = CTLineGetOffsetForStringIndex(line->_line, NSMaxRange(run) - r.location, NULL);
+        CGContextSaveGState(context);
+        CGContextSetFillColorWithColor(context, [(id<UIFColor>)color CGColor]);
+        CGContextFillRect(context, CGRectMake(floor(base.x + a), base.y - ascent, floor(base.x + b) - floor(base.x + a), ascent + descent));
+        CGContextRestoreGState(context);
+    }];
+}
 
 - (NSTextLayoutFragment *)textLayoutFragmentForPosition:(CGPoint)position {
     [self uifLayout];
@@ -325,9 +516,11 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
 }
 - (id<NSTextLocation>)enumerateTextLayoutFragmentsFromLocation:(id<NSTextLocation>)location options:(NSTextLayoutFragmentEnumerationOptions)options
                                                     usingBlock:(BOOL (NS_NOESCAPE ^)(NSTextLayoutFragment *))block {
-    [self uifLayout];
     BOOL reverse = (options & NSTextLayoutFragmentEnumerationOptionsReverse) != 0;
-    NSArray<NSTextLayoutFragment *> *all = [_fragments copy];
+    if (options & (NSTextLayoutFragmentEnumerationOptionsEnsuresLayout | NSTextLayoutFragmentEnumerationOptionsEstimatesSize)) [self uifLayoutThrough:NSUIntegerMax maxY:CGFLOAT_MAX stack:NO];
+    NSMutableArray<NSTextLayoutFragment *> *all = [NSMutableArray array];
+    if (_full) [all addObjectsFromArray:_fragments];      /* what does not fit has no fragment */
+    else for (NSTextParagraph *p in [self uifParagraphs]) [all addObject:[self uifFragmentFor:p]];
     NSInteger at = location ? IndexOf(location) : reverse ? NSIntegerMax : 0;
     id<NSTextLocation> end = nil;
     for (NSUInteger n = 0; n < all.count; n++) {

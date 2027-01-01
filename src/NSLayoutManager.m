@@ -528,6 +528,7 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
 }
 - (NSRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(CGRect)bounds inTextContainer:(NSTextContainer *)container { return [self glyphRangeForBoundingRect:bounds inTextContainer:container]; }
 
+- (CGRect)lineFragmentRectForGlyphAtIndex:(NSUInteger)g effectiveRange:(NSRange *)range withoutAdditionalLayout:(BOOL)flag { return [self lineFragmentRectForGlyphAtIndex:g effectiveRange:range]; }
 - (NSUInteger)glyphIndexForPoint:(CGPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(CGFloat *)fraction {
     [self layout];
     NSUInteger c = [_containers indexOfObjectIdenticalTo:container];

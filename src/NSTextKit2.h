@@ -124,6 +124,13 @@ typedef NS_ENUM(NSInteger, NSTextLayoutManagerSegmentType) {
 - (void)ensureLayoutForRange:(NSTextRange *)range;
 - (void)ensureLayoutForBounds:(CGRect)bounds;
 - (void)invalidateLayoutForRange:(NSTextRange *)range;
+@property (nullable, copy, nonatomic) void (^renderingAttributesValidator)(NSTextLayoutManager *textLayoutManager, NSTextLayoutFragment *textLayoutFragment);
+- (void)enumerateRenderingAttributesFromLocation:(id<NSTextLocation>)location reverse:(BOOL)reverse
+    usingBlock:(BOOL (NS_NOESCAPE ^)(NSTextLayoutManager *textLayoutManager, NSDictionary *attributes, NSTextRange *textRange))block;
+- (void)setRenderingAttributes:(NSDictionary *)renderingAttributes forTextRange:(NSTextRange *)textRange;
+- (void)addRenderingAttribute:(NSAttributedStringKey)renderingAttribute value:(nullable id)value forTextRange:(NSTextRange *)textRange;
+- (void)removeRenderingAttribute:(NSAttributedStringKey)renderingAttribute forTextRange:(NSTextRange *)textRange;
+- (void)invalidateRenderingAttributesForTextRange:(NSTextRange *)textRange;
 - (nullable NSTextLayoutFragment *)textLayoutFragmentForPosition:(CGPoint)position;
 - (nullable NSTextLayoutFragment *)textLayoutFragmentForLocation:(id<NSTextLocation>)location;
 - (nullable id<NSTextLocation>)enumerateTextLayoutFragmentsFromLocation:(nullable id<NSTextLocation>)location options:(NSTextLayoutFragmentEnumerationOptions)options
