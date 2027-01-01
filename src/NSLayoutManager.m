@@ -5,6 +5,8 @@
 #import "NSParagraphStyle.h"
 #import "UIFTypesetter.h"
 #import "NSTextAttachment.h"
+#import "NSTextTable.h"
+#import "NSTextTableBlock.h"
 
 @protocol UIFLayoutContext
 + (id)currentContext;
@@ -30,6 +32,7 @@ typedef struct {
     CGRect _extra, _extraUsed;
     NSTextContainer *_extraContainer;
     BOOL _valid;
+    NSUInteger _asked;        /* characters that layout was asked for, with non-contiguous layout */
 }
 
 - (instancetype)init {
@@ -71,7 +74,7 @@ typedef struct {
     [storage addLayoutManager:self];
 }
 - (void)setUsesFontLeading:(BOOL)v { _usesFontLeading = v; [self forget]; }
-- (void)processEditingForTextStorage:(NSTextStorage *)storage edited:(NSUInteger)mask range:(NSRange)range changeInLength:(NSInteger)delta invalidatedRange:(NSRange)invalidated { [self forget]; }
+- (void)processEditingForTextStorage:(NSTextStorage *)storage edited:(NSUInteger)mask range:(NSRange)range changeInLength:(NSInteger)delta invalidatedRange:(NSRange)invalidated { _asked = 0; [self forget]; }
 
 - (void)addGlyph:(Glyph)g {
     if (_glyphCount == _glyphRoom) _glyphs = realloc(_glyphs, (_glyphRoom = _glyphRoom ? _glyphRoom * 2 : 64) * sizeof *_glyphs);
@@ -104,10 +107,106 @@ static int ByCharacter(const void *a, const void *b) {
     }
     qsort(_glyphs + first, _glyphCount - first, sizeof *_glyphs, ByCharacter);
     NSString *s = _textStorage.string;
+    /* a character inside a ligature has a glyph of its own, empty, where the ligature ends (as Apple's layout manager answers) */
+    NSUInteger found = _glyphCount, k = first;
+    for (NSUInteger c = range.location; c < covered; c++) {
+        while (k < found && _glyphs[k].character < c) k++;
+        if ((k >= found || _glyphs[k].character != c) && !CFStringIsSurrogateLowCharacter([s characterAtIndex:c]))
+            [self addGlyph:(Glyph){ c, k < found ? _glyphs[k].x : end, 0, 0xFFFF }];
+    }
+    if (_glyphCount != found) qsort(_glyphs + first, _glyphCount - first, sizeof *_glyphs, ByCharacter);
     for (NSUInteger c = covered; c < NSMaxRange(range); c++) {
         unichar u = [s characterAtIndex:c];
         if (u == '\n' || u == '\r' || u == 0x2029 || u == 0x2028) [self addGlyph:(Glyph){ c, end, 0, 0 }];
     }
+}
+
+static NSTextTableBlock *CellAt(NSAttributedString *text, NSUInteger at) {
+    for (id b in [(NSParagraphStyle *)[text attribute:@"NSParagraphStyle" atIndex:at effectiveRange:NULL] textBlocks])
+        if ([b isKindOfClass:[NSTextTableBlock class]]) return b;
+    return nil;
+}
+
+typedef struct { CGFloat x, width, height, pad; NSUInteger container, taken; BOOL full; } Room;
+
+/* lays the characters of a range out in a column from *y; answers where it stopped */
+- (NSUInteger)lay:(NSRange)range room:(Room *)room y:(CGFloat *)y {
+    NSTextStorage *text = _textStorage;
+    NSUInteger start = range.location, at = start, length = text.length;
+    NSTextContainer *tc = _containers[room->container];
+    NSAttributedString *part = start || range.length < length ? [text attributedSubstringFromRange:range] : text;
+    CGFloat pad = room->pad, width = room->width;
+    UIFLayout l = UIFLayoutString(part, width > 0 && width < CGFLOAT_MAX / 2 ? MAX(width - 2 * pad, 1) : 0, 0,
+        NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0), 0);
+    for (NSUInteger i = 0; i < l.count; i++) {
+        UIFLine *u = &l.lines[i];
+        BOOL last = i + 1 == l.count;
+        if (!u->range.length && NSMaxRange(range) < length) break;      /* the empty line is of the end of the text */
+        CGFloat h = u->height, rectHeight = h + (last ? 0 : u->lineSpacing + u->after), before = u->before;
+        if (room->height > 0 && *y + before + h > room->height + 0.001) { room->full = YES; break; }
+        if (tc.maximumNumberOfLines && room->taken >= tc.maximumNumberOfLines) { room->full = YES; break; }
+        CGFloat full = CTLineGetTypographicBounds(u->line, NULL, NULL, NULL);
+        if (u->range.length == 0) full = 0;
+        CGFloat x = pad + u->x, w = MIN(full, u->width);
+        CGRect frame = CGRectMake(room->x, *y, width, before + rectHeight);
+        CGRect used = CGRectMake(room->x + x - pad, *y + before, w + 2 * pad, h + (last ? 0 : u->lineSpacing));
+        if (u->range.length == 0) {         /* the empty line after a final separator, or of an empty text */
+            _extra = frame; _extraUsed = used; _extraContainer = tc;
+            break;
+        }
+        if (_lineCount == _lineRoom) _lines = realloc(_lines, (_lineRoom = _lineRoom ? _lineRoom * 2 : 16) * sizeof *_lines);
+        NSUInteger first = _glyphCount;
+        [self glyphsOfLine:u->line range:NSMakeRange(start + u->range.location, u->range.length) offset:start];
+        _lines[_lineCount++] = (Fragment){ first, _glyphCount - first, room->container, frame, used, before + u->ascent, (CTLineRef)CFRetain(u->line), room->x + x };
+        *y += before + rectHeight;
+        at = start + NSMaxRange(u->range);
+        room->taken++;
+    }
+    UIFLayoutFree(&l);
+    return at;
+}
+
+/* a table of one level: equal columns of what the margins, borders and padding leave, or the percentages asked for */
+- (NSUInteger)layTable:(NSTextTable *)table at:(NSUInteger)at room:(Room *)room y:(CGFloat *)y {
+    NSTextStorage *text = _textStorage;
+    NSString *s = text.string;
+    NSUInteger length = s.length, columns = MAX(table.numberOfColumns, 1);
+    Room outer = *room;
+    CGFloat pad = outer.pad, inner = MAX(outer.width - 2 * pad, 1);
+    while (at < length && !room->full) {
+        NSTextTableBlock *cell = CellAt(text, at);
+        if (!cell || cell.table != table) break;
+        NSInteger row = cell.startingRow;
+        CGFloat top = *y, bottom = top, x = pad;
+        while (at < length && cell && cell.table == table && cell.startingRow == row) {
+            NSUInteger end = at;
+            while (end < length && CellAt(text, end) == cell) end = NSMaxRange([s paragraphRangeForRange:NSMakeRange(end, 0)]);
+            CGFloat left = 0, right = 0, up = 0, down = 0, extras = 0;
+            for (NSTextBlockLayer layer = NSTextBlockPadding; layer <= NSTextBlockMargin; layer++) {
+                left += [cell widthForLayer:layer edge:NSRectEdgeMinX];
+                right += [cell widthForLayer:layer edge:NSRectEdgeMaxX];
+                up += [cell widthForLayer:layer edge:NSRectEdgeMinY];
+                down += [cell widthForLayer:layer edge:NSRectEdgeMaxY];
+            }
+            extras = (left + right) * columns;
+            CGFloat content = floor((inner - extras) * cell.columnSpan / columns);
+            if (cell.contentWidth > 0) {
+                content = cell.contentWidthValueType == NSTextBlockPercentageValueType ? floor((inner - extras) * cell.contentWidth / 100 + 0.001) : cell.contentWidth;
+                /* a cell with a neighbour to its right gives up the width of the border between them */
+                if (cell.startingColumn + cell.columnSpan < (NSInteger)columns) content -= [cell widthForLayer:NSTextBlockBorder edge:NSRectEdgeMaxX];
+            }
+            Room inside = { outer.x + x + left - pad, content + 2 * pad, outer.height, pad, outer.container, room->taken, NO };
+            CGFloat cy = top + up;
+            at = [self lay:NSMakeRange(at, end - at) room:&inside y:&cy];
+            room->taken = inside.taken;
+            if (inside.full) { room->full = YES; break; }
+            bottom = MAX(bottom, cy + down);
+            x += left + content + right;
+            cell = at < length ? CellAt(text, at) : nil;
+        }
+        *y = bottom;
+    }
+    return at;
 }
 
 - (void)layout {
@@ -116,39 +215,20 @@ static int ByCharacter(const void *a, const void *b) {
     _valid = YES;
     if (!_containers.count) return;
     NSTextStorage *text = _textStorage;
+    NSString *s = text.string;
     NSUInteger length = text.length, at = 0;
-    BOOL wantExtra = !length || [[NSCharacterSet characterSetWithCharactersInString:@"\n\r\u2028\u2029"] characterIsMember:[text.string characterAtIndex:length - 1]];
-    for (NSUInteger c = 0; c < _containers.count && (at < length || (c == 0 && !length) || wantExtra); c++) {
+    BOOL wantExtra = !length || [[NSCharacterSet characterSetWithCharactersInString:@"\n\r\u2028\u2029"] characterIsMember:[s characterAtIndex:length - 1]];
+    for (NSUInteger c = 0; c < _containers.count && (at < length || (c == 0 && !length) || (wantExtra && !_extraContainer)); c++) {
         NSTextContainer *tc = _containers[c];
-        CGFloat pad = tc.lineFragmentPadding, width = tc.size.width, height = tc.size.height, y = 0;
-        NSAttributedString *rest = at ? [text attributedSubstringFromRange:NSMakeRange(at, length - at)] : text;
-        UIFLayout l = UIFLayoutString(rest, width > 0 && width < CGFLOAT_MAX / 2 ? MAX(width - 2 * pad, 1) : 0, 0,
-            NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0), 0);
-        NSUInteger taken = 0, start = at;
-        for (NSUInteger i = 0; i < l.count; i++) {
-            UIFLine *u = &l.lines[i];
-            BOOL last = i + 1 == l.count;
-            CGFloat h = u->height, rectHeight = h + (last ? 0 : u->lineSpacing + u->after), before = u->before;
-            if (height > 0 && y + before + h > height + 0.001) break;
-            if (tc.maximumNumberOfLines && taken >= tc.maximumNumberOfLines) break;
-            CGFloat full = CTLineGetTypographicBounds(u->line, NULL, NULL, NULL);
-            if (u->range.length == 0) full = 0;
-            CGFloat x = pad + u->x, w = MIN(full, u->width);
-            CGRect frame = CGRectMake(0, y, width, before + rectHeight);
-            CGRect used = CGRectMake(x - pad, y + before, w + 2 * pad, h + (last ? 0 : u->lineSpacing));
-            if (u->range.length == 0) {         /* the empty line after a final separator, or of an empty text */
-                _extra = frame; _extraUsed = used; _extraContainer = tc; wantExtra = NO;
-                break;
-            }
-            if (_lineCount == _lineRoom) _lines = realloc(_lines, (_lineRoom = _lineRoom ? _lineRoom * 2 : 16) * sizeof *_lines);
-            NSUInteger first = _glyphCount;
-            [self glyphsOfLine:u->line range:NSMakeRange(start + u->range.location, u->range.length) offset:start];
-            _lines[_lineCount++] = (Fragment){ first, _glyphCount - first, c, frame, used, before + u->ascent, (CTLineRef)CFRetain(u->line), x };
-            y += before + rectHeight;
-            at = start + NSMaxRange(u->range);
-            taken++;
-        }
-        UIFLayoutFree(&l);
+        Room room = { 0, tc.size.width, tc.size.height, tc.lineFragmentPadding, c, 0, NO };
+        CGFloat y = 0;
+        do {
+            NSTextTableBlock *cell = at < length ? CellAt(text, at) : nil;
+            if (cell) { at = [self layTable:cell.table at:at room:&room y:&y]; continue; }
+            NSUInteger end = at;
+            while (end < length && !CellAt(text, end)) end = NSMaxRange([s paragraphRangeForRange:NSMakeRange(end, 0)]);
+            at = [self lay:NSMakeRange(at, end - at) room:&room y:&y];
+        } while (!room.full && (at < length || (wantExtra && !_extraContainer && length)));
         if (!length) break;
     }
     if (at < length) {          /* what no container has room for has its glyphs too */
@@ -157,6 +237,11 @@ static int ByCharacter(const void *a, const void *b) {
         CFRelease(rest);
     }
 }
+
+/* Layout is always whole; with non-contiguous layout allowed, what was not asked for still counts as not laid out (as Apple's answers). */
+- (BOOL)hasNonContiguousLayout { return _allowsNonContiguousLayout; }
+- (NSUInteger)firstUnlaidCharacterIndex { return _allowsNonContiguousLayout ? _asked : (_valid ? _textStorage.length : 0); }
+- (NSUInteger)firstUnlaidGlyphIndex { NSUInteger c = self.firstUnlaidCharacterIndex; return c ? [self glyphIndexForCharacterAtIndex:c] : 0; }
 
 - (NSUInteger)numberOfGlyphs { [self layout]; return _glyphCount; }
 - (CGGlyph)CGGlyphAtIndex:(NSUInteger)g { [self layout]; return g < _glyphCount ? _glyphs[g].glyph : 0; }
@@ -197,7 +282,7 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
 - (void)ensureGlyphsForGlyphRange:(NSRange)r { [self layout]; }
 - (void)ensureLayoutForCharacterRange:(NSRange)r { [self layout]; }
 - (void)ensureLayoutForGlyphRange:(NSRange)r { [self layout]; }
-- (void)ensureLayoutForTextContainer:(NSTextContainer *)c { [self layout]; }
+- (void)ensureLayoutForTextContainer:(NSTextContainer *)c { [self layout]; _asked = _textStorage.length; }
 - (void)ensureLayoutForBoundingRect:(CGRect)b inTextContainer:(NSTextContainer *)c { [self layout]; }
 - (void)invalidateLayoutForCharacterRange:(NSRange)r actualCharacterRange:(NSRangePointer)actual { [self forget]; if (actual) *actual = r; }
 - (void)invalidateGlyphsForCharacterRange:(NSRange)r changeInLength:(NSInteger)d actualCharacterRange:(NSRangePointer)actual { [self forget]; if (actual) *actual = r; }
@@ -247,7 +332,7 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
 - (CGPoint)locationForGlyphAtIndex:(NSUInteger)g {
     const Fragment *f = [self fragmentOfGlyph:g];
     if (!f) return CGPointZero;
-    CGFloat x = f->x + _glyphs[g].x, width = _containers[f->container].size.width;
+    CGFloat x = f->x - f->rect.origin.x + _glyphs[g].x, width = f->rect.size.width;
     NSTextAttachment *attachment = [_textStorage.string characterAtIndex:_glyphs[g].character] == 0xFFFC
         ? [_textStorage attribute:@"NSAttachment" atIndex:_glyphs[g].character effectiveRange:NULL] : nil;
     /* an attachment's glyph is where its own bounds put it */

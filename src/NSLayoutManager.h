@@ -13,6 +13,8 @@ typedef uint32_t NSGlyphProperty_t;
 @property (nullable, unsafe_unretained) id delegate;
 @property BOOL usesFontLeading, showsInvisibleCharacters, showsControlCharacters, allowsNonContiguousLayout, backgroundLayoutEnabled, usesDefaultHyphenation;
 @property (readonly) BOOL hasNonContiguousLayout;
+- (NSUInteger)firstUnlaidCharacterIndex;
+- (NSUInteger)firstUnlaidGlyphIndex;
 @property float hyphenationFactor;
 @property NSInteger typesetterBehavior;
 

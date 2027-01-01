@@ -28,6 +28,10 @@
     return self;
 }
 
+- (instancetype)initWithFileWrapper:(id)fileWrapper {
+    if ((self = [self initWithData:nil ofType:nil])) _fileWrapper = fileWrapper;
+    return self;
+}
 - (instancetype)init { return [self initWithData:nil ofType:nil]; }
 
 - (NSData *)contents { return _data; }
@@ -57,6 +61,11 @@
 @end
 
 @implementation NSAttributedString (NSAttributedStringAttachmentConveniences)
+- (BOOL)containsAttachments {
+    __block BOOL found = NO;
+    [self enumerateAttribute:@"NSAttachment" inRange:NSMakeRange(0, self.length) options:0 usingBlock:^(id value, NSRange range, BOOL *stop) { if (value) found = *stop = YES; }];
+    return found;
+}
 + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)attachment {
     unichar c = 0xFFFC;
     return [[self alloc] initWithString:[NSString stringWithCharacters:&c length:1] attributes:@{@"NSAttachment": attachment}];

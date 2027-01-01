@@ -29,6 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NSTextAttachment : NSObject
 
+- (instancetype)initWithFileWrapper:(nullable id)fileWrapper;
 - (instancetype)initWithData:(nullable NSData *)contentData ofType:(nullable NSString *)uti;
 
 @property (nullable, copy) NSData *contents;
@@ -43,6 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface NSAttributedString (NSAttributedStringAttachmentConveniences)
+@property (readonly) BOOL containsAttachments;
 + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)attachment;
 @end
 
