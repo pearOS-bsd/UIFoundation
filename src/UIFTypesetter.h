@@ -15,10 +15,16 @@ typedef struct {
     CGFloat ascent, height;     /* baseline is top + ascent */
     CGFloat leading;            /* added below the line with NSStringDrawingUsesFontLeading */
     CGFloat before, lineSpacing, after;     /* paragraph spacing above; line and paragraph spacing below, when a line follows */
+    CGFloat fragmentX, fragmentWidth;       /* of the part of the row a flowing line is in */
 } UIFLine;
+
+/* lines that flow round what a text container excludes: propose takes a line rectangle (top from the start of the text, x from the container)
+ * and answers the part of it there is room in, and what remains of the row; an empty answer ends the text */
+typedef struct { CGRect (^__unsafe_unretained propose)(CGRect rect, CGRect *remaining); CGFloat width, padding; } UIFFlow;
 
 typedef struct { UIFLine *lines; NSUInteger count; CGFloat minX, maxX, height; } UIFLayout;
 
+UIFLayout UIFLayoutFlow(NSAttributedString *string, const UIFFlow *flow, NSStringDrawingOptions options);
 /* width and height <= 0: no limit.  Free the result with UIFLayoutFree. */
 UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat height, NSStringDrawingOptions options, NSUInteger maximumLines);
 void UIFLayoutFree(UIFLayout *layout);

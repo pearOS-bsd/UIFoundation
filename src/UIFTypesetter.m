@@ -129,7 +129,14 @@ static CTLineRef Truncated(NSAttributedString *rest, CGFloat width, CTLineTrunca
     return cut;
 }
 
+static UIFLayout Layout(NSAttributedString *string, CGFloat width, CGFloat height, NSStringDrawingOptions options, NSUInteger maximumLines, const UIFFlow *flow);
 UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat height, NSStringDrawingOptions options, NSUInteger maximumLines) {
+    return Layout(string, width, height, options, maximumLines, NULL);
+}
+UIFLayout UIFLayoutFlow(NSAttributedString *string, const UIFFlow *flow, NSStringDrawingOptions options) {
+    return Layout(string, flow->width - 2 * flow->padding, 0, options, 0, flow);
+}
+static UIFLayout Layout(NSAttributedString *string, CGFloat width, CGFloat height, NSStringDrawingOptions options, NSUInteger maximumLines, const UIFFlow *flow) {
     BOOL block = (options & NSStringDrawingUsesLineFragmentOrigin) != 0, fontLeading = (options & NSStringDrawingUsesFontLeading) != 0;
     NSUInteger length = string.length, capacity = 8, count = 0;
     UIFLine *lines = malloc(capacity * sizeof *lines);
@@ -148,6 +155,8 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
     CGFloat y = 0, pending = 0;
     BOOL paragraphStart = YES, done = NO, afterBreak = NO;
     NSParagraphStyle *style = nil;
+    CGRect fragment = CGRectZero, remaining = CGRectZero;
+    CGFloat rowTop = 0;
 
     while (!done && (start < end || afterBreak)) {
         NSUInteger lineStart = start, stopAt = start, next = start, contents = start;
@@ -163,6 +172,26 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
         NSLineBreakMode mode = style.lineBreakMode;
         CGFloat indent = paragraphStart ? style.firstLineHeadIndent : style.headIndent;
         CGFloat tail = style.tailIndent;
+        BOOL beside = flow && !CGRectIsEmpty(remaining);
+        CGFloat gap = count && !beside ? pending + (paragraphStart ? style.paragraphSpacingBefore : 0) : 0;
+        if (flow) {
+            if (beside) {       /* the rest of the row is proposed again */
+                CGRect rest = remaining;
+                remaining = CGRectZero;
+                fragment = flow->propose(rest, &remaining);
+                if (CGRectIsEmpty(fragment)) { remaining = CGRectZero; beside = NO; gap = pending; }
+            }
+            if (!beside) {
+                NSUInteger at = lineStart < end ? lineStart : end - 1;
+                CGFloat a1, d1, l1;
+                UIFFontLineMetrics((__bridge CTFontRef)[text attribute:@"NSFont" atIndex:at effectiveRange:NULL], fontLeading, &a1, &d1, &l1);
+                remaining = CGRectZero;
+                fragment = flow->propose(CGRectMake(0, y + gap, flow->width, a1 + d1), &remaining);
+                if (CGRectIsEmpty(fragment)) break;
+                rowTop = fragment.origin.y;
+            }
+            width = MAX(fragment.size.width - 2 * flow->padding, 1);
+        }
         CGFloat right = width <= 0 ? 0 : tail > 0 ? tail : width + tail;
         CGFloat room = right > 0 ? MAX(right - indent, 1) : 0;
 
@@ -201,7 +230,7 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
         if (style.maximumLineHeight > 0) h = MIN(h, style.maximumLineHeight);
         ascent += h - (ascent + descent);
 
-        CGFloat top = y + (count ? pending + (paragraphStart ? style.paragraphSpacingBefore : 0) : 0);
+        CGFloat top = flow ? rowTop : y + gap;
         if (height > 0 && count && top + ((options & UIFPartialLines) ? 0.001 : h) > height + 0.001) break;
 
         /* is this the last line there is room for, with text left over? */
@@ -235,12 +264,14 @@ UIFLayout UIFLayoutString(NSAttributedString *string, CGFloat width, CGFloat hei
             }
             if (x == indent || (options & UIFLayoutManagerLines)) w = MIN(w, indent + room - x);      /* a centred or right line keeps its trailing space */
         }
+        if (flow) x += fragment.origin.x;
         /* the white space at the end does not count on the last line of a text that wrapped, nor in right-to-left runs */
         if (w > visible && RightToLeftAtEnd(line)) w = visible;
         if (count == capacity) lines = realloc(lines, (capacity *= 2) * sizeof *lines);
         CGFloat before = paragraphStart && count ? style.paragraphSpacingBefore : 0;
         lines[count++] = (UIFLine){ line, NSMakeRange(MIN(lineStart, length), length ? following - lineStart : 0), x, top, w, ascent, h, leading,
-            before, style.lineSpacing, lastOfParagraph ? style.paragraphSpacing : 0 };
+            before, style.lineSpacing, lastOfParagraph ? style.paragraphSpacing : 0, fragment.origin.x, fragment.size.width };
+        if (lastOfParagraph) remaining = CGRectZero;
 
         y = top + h + leading;
         pending = style.lineSpacing + (lastOfParagraph ? style.paragraphSpacing : 0);

@@ -161,13 +161,25 @@ typedef struct { CGFloat x, width, height, pad; NSUInteger container, taken; BOO
     NSTextContainer *tc = _containers[room->container];
     NSAttributedString *part = start || range.length < length ? [text attributedSubstringFromRange:range] : text;
     CGFloat pad = room->pad, width = room->width;
-    UIFLayout l = UIFLayoutString(part, width > 0 && width < CGFLOAT_MAX / 2 ? MAX(width - 2 * pad, 1) : 0, 0,
-        NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0), 0);
+    NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0);
+    BOOL flows = tc.exclusionPaths.count && room->x == 0;
+    CGFloat base = *y, lowest = *y;
+    CGRect (^propose)(CGRect, CGRect *) = ^CGRect(CGRect rect, CGRect *remaining) {
+        rect.origin.y += base;
+        CGRect r = [tc lineFragmentRectForProposedRect:rect atIndex:start writingDirection:NSWritingDirectionLeftToRight remainingRect:remaining];
+        r.origin.y -= base;
+        if (remaining && !CGRectIsEmpty(*remaining)) remaining->origin.y -= base;
+        return r;
+    };
+    UIFFlow flow = { propose, width, pad };
+    UIFLayout l = flows ? UIFLayoutFlow(part, &flow, options)
+        : UIFLayoutString(part, width > 0 && width < CGFLOAT_MAX / 2 ? MAX(width - 2 * pad, 1) : 0, 0, options, 0);
     for (NSUInteger i = 0; i < l.count; i++) {
         UIFLine *u = &l.lines[i];
         BOOL last = i + 1 == l.count;
         if (!u->range.length && NSMaxRange(range) < length) break;      /* the empty line is of the end of the text */
         CGFloat h = u->height, rectHeight = h + (last ? 0 : u->lineSpacing + u->after), before = u->before;
+        if (flows) *y = base + u->top - before;
         if (room->height > 0 && *y + before + h > room->height + 0.001) { room->full = YES; break; }
         if (tc.maximumNumberOfLines && room->taken >= tc.maximumNumberOfLines) { room->full = YES; break; }
         CGFloat full = CTLineGetTypographicBounds(u->line, NULL, NULL, NULL);
@@ -175,6 +187,7 @@ typedef struct { CGFloat x, width, height, pad; NSUInteger container, taken; BOO
         CGFloat x = pad + u->x, w = MIN(full, u->width);
         CGRect frame = CGRectMake(room->x, *y, width, before + rectHeight);
         CGRect used = CGRectMake(room->x + x - pad, *y + before, w + 2 * pad, h + (last ? 0 : u->lineSpacing));
+        if (flows) { frame.origin.x = u->fragmentX; frame.size.width = u->fragmentWidth; }
         if (u->range.length == 0) {         /* the empty line after a final separator, or of an empty text */
             _extra = frame; _extraUsed = used; _extraContainer = tc;
             break;
@@ -184,8 +197,13 @@ typedef struct { CGFloat x, width, height, pad; NSUInteger container, taken; BOO
         [self glyphsOfLine:u->line range:NSMakeRange(start + u->range.location, u->range.length) offset:start];
         _lines[_lineCount++] = (Fragment){ first, _glyphCount - first, room->container, frame, used, before + u->ascent, (CTLineRef)CFRetain(u->line), room->x + x };
         *y += before + rectHeight;
+        lowest = MAX(lowest, *y);
         at = start + NSMaxRange(u->range);
         room->taken++;
+    }
+    if (flows) {
+        *y = lowest;
+        if (at < NSMaxRange(range)) room->full = YES;     /* no room left beside the paths */
     }
     UIFLayoutFree(&l);
     return at;
@@ -524,7 +542,7 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
     for (NSUInteger i = 0; i < _lineCount; i++)
         if (_lines[i].container == c && CGRectContainsPoint(_lines[i].rect, point)) { f = &_lines[i]; below = NO; break; }
     /* beside the cells of a row: the nearest of them */
-    if (f && !CGRectContainsPoint(f->rect, point) && point.y >= CGRectGetMinY(f->rect) && point.y < CGRectGetMaxY(f->rect) && _blocks.count) {
+    if (f && !CGRectContainsPoint(f->rect, point) && point.y >= CGRectGetMinY(f->rect) && point.y < CGRectGetMaxY(f->rect)) {
         CGFloat best = CGFLOAT_MAX;
         for (NSUInteger i = 0; i < _lineCount; i++) {
             CGRect r = _lines[i].rect;
@@ -535,6 +553,8 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
     }
     CGFloat part = 0;
     NSUInteger g = 0;
+    /* above the first line: its first glyph */
+    if (f && point.y < CGRectGetMinY(f->rect)) { if (fraction) *fraction = 0; return f->first; }
     if (f && f->count) {
         g = f->first;
         for (NSUInteger i = f->first; i < f->first + f->count && f->x + _glyphs[i].x <= point.x; i++) g = i;

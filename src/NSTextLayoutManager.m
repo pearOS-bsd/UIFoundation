@@ -232,7 +232,18 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
         f->_manager = self;
         f->_start = start;
         NSParagraphStyle *style = length ? [text attribute:@"NSParagraphStyle" atIndex:0 effectiveRange:NULL] : nil;
-        UIFLayout l = UIFLayoutString(text, room, 0, NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0), 0);
+        NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | UIFLayoutManagerLines | (_usesFontLeading ? NSStringDrawingUsesFontLeading : 0);
+        BOOL flows = tc.exclusionPaths.count != 0;
+        CGFloat base = y + (p ? gap + style.paragraphSpacingBefore : 0);
+        CGRect (^propose)(CGRect, CGRect *) = ^CGRect(CGRect rect, CGRect *remaining) {
+            rect.origin.y += base;
+            CGRect r = [tc lineFragmentRectForProposedRect:rect atIndex:start writingDirection:NSWritingDirectionLeftToRight remainingRect:remaining];
+            r.origin.y -= base;
+            if (remaining && !CGRectIsEmpty(*remaining)) remaining->origin.y -= base;
+            return r;
+        };
+        UIFFlow flow = { propose, width, pad };
+        UIFLayout l = flows ? UIFLayoutFlow(text, &flow, options) : UIFLayoutString(text, room, 0, options, 0);
         NSUInteger count = l.count;
         if (!last && count > 1 && !l.lines[count - 1].range.length) count--;    /* the empty line belongs to the end of the text only */
         CGFloat minX = CGFLOAT_MAX, inside = p ? gap + style.paragraphSpacingBefore : 0;
@@ -241,6 +252,7 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
         for (; used < count; used++) {
             UIFLine *u = &l.lines[used];
             CGFloat h = u->height + u->leading;
+            if (flows) inside = base - y + u->top;
             if (maximum && taken >= maximum) { full = YES; break; }
             if (height > 0 && y + inside + h > height + 0.001) { full = YES; break; }
             NSTextLineFragment *line = [[NSTextLineFragment alloc] initWithAttributedString:text range:u->range];
@@ -261,7 +273,7 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
         }
         UIFLayoutFree(&l);
         if (!used) break;
-        if (minX == CGFLOAT_MAX) minX = 0;
+        if (minX == CGFLOAT_MAX || flows) minX = 0;
         CGFloat wide = 0, bottom = 0;
         for (NSTextLineFragment *line in f->_lines) {
             CGRect b = line->_bounds;

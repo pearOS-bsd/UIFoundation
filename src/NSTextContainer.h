@@ -41,6 +41,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property BOOL widthTracksTextView;
 @property BOOL heightTracksTextView;
 @property (copy) NSArray *exclusionPaths;
+@property (readonly, getter=isSimpleRectangularTextContainer) BOOL simpleRectangularTextContainer;
+- (CGRect)lineFragmentRectForProposedRect:(CGRect)proposed atIndex:(NSUInteger)index writingDirection:(NSInteger)direction remainingRect:(nullable CGRect *)remaining;
 
 @end
 
