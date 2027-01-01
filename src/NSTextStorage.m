@@ -143,6 +143,7 @@ static id DefaultFont(void)
         if ([lm respondsToSelector:@selector(processEditingForTextStorage:edited:range:changeInLength:invalidatedRange:)])
             [(id<NSTextStorageObserving>)lm processEditingForTextStorage:self edited:m range:er changeInLength:d invalidatedRange:er];
     }
+    [_observer processEditingForTextStorage:self edited:m range:er changeInLength:d invalidatedRange:er];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSTextStorageDidProcessEditingNotification object:self];
     if ([dg respondsToSelector:@selector(textStorage:didProcessEditing:range:changeInLength:)]) [dg textStorage:self didProcessEditing:_mask range:[self editedRange] changeInLength:_delta];
     _eLength = _eValid ? _eEnd - _eStart : _eLength; _eValid = NO; _mask = 0; _delta = 0;

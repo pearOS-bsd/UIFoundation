@@ -37,14 +37,15 @@
 
 - (instancetype)init { return [self initWithSize:CGSizeZero]; }
 
+- (void)changed { [(id)self.layoutManager textContainerChangedGeometry:self]; [(id)self.textLayoutManager textContainerChangedGeometry:self]; }
 - (CGSize)size { return _size; }
-- (void)setSize:(CGSize)v { _size = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
+- (void)setSize:(CGSize)v { _size = v; [self changed]; }
 - (CGFloat)lineFragmentPadding { return _lineFragmentPadding; }
-- (void)setLineFragmentPadding:(CGFloat)v { _lineFragmentPadding = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
+- (void)setLineFragmentPadding:(CGFloat)v { _lineFragmentPadding = v; [self changed]; }
 - (NSUInteger)maximumNumberOfLines { return _maximumLines; }
-- (void)setMaximumNumberOfLines:(NSUInteger)v { _maximumLines = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
+- (void)setMaximumNumberOfLines:(NSUInteger)v { _maximumLines = v; [self changed]; }
 - (NSLineBreakMode)lineBreakMode { return _lineBreakMode; }
-- (void)setLineBreakMode:(NSLineBreakMode)v { _lineBreakMode = v; [(id)self.layoutManager textContainerChangedGeometry:self]; }
+- (void)setLineBreakMode:(NSLineBreakMode)v { _lineBreakMode = v; [self changed]; }
 - (BOOL)widthTracksTextView { return _widthTracksTextView; }
 - (void)setWidthTracksTextView:(BOOL)v { _widthTracksTextView = v; }
 - (BOOL)heightTracksTextView { return _heightTracksTextView; }
