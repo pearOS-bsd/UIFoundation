@@ -7,6 +7,10 @@ static NSTextRange *Span(NSUInteger a, NSUInteger b) {
     return [[NSTextRange alloc] initWithLocation:[[NSCountableTextLocation alloc] initWithIndex:a] endLocation:[[NSCountableTextLocation alloc] initWithIndex:b]];
 }
 
+@interface NSTextSelection ()
+@property (nullable, strong) NSNumber *uifAnchor;       /* the end that stays while the selection is extended */
+@end
+
 @implementation NSTextSelection
 - (instancetype)initWithRanges:(NSArray<NSTextRange *> *)ranges affinity:(NSTextSelectionAffinity)affinity granularity:(NSTextSelectionGranularity)granularity {
     if ((self = [super init])) { _textRanges = [ranges copy]; _affinity = affinity; _granularity = granularity; _typingAttributes = @{}; }
@@ -85,17 +89,26 @@ static void Units(NSString *s, NSStringEnumerationOptions by, void (^block)(NSRa
     NSTextRange *range = selection.textRanges.firstObject;
     if (!range) return nil;
     BOOL forward = direction == NSTextSelectionNavigationDirectionForward || direction == NSTextSelectionNavigationDirectionRight || direction == NSTextSelectionNavigationDirectionDown;
-    NSUInteger a = IndexOf(range.location), b = IndexOf(range.endLocation), at = forward ? b : a, to;
+    NSUInteger a = IndexOf(range.location), b = IndexOf(range.endLocation), to, at;
     BOOL vertical = direction >= NSTextSelectionNavigationDirectionUp;
+    /* an extended selection moves the end that is not its anchor; one that was not extended here is anchored at its start */
+    NSUInteger anchor = selection.uifAnchor ? selection.uifAnchor.unsignedIntegerValue : a;
+    if (extending) at = anchor == b && a != b ? a : b;
+    else at = !forward || (vertical && destination == NSTextSelectionNavigationDestinationCharacter) ? a : b;
     if (vertical && destination == NSTextSelectionNavigationDestinationCharacter)
         to = [(NSTextLayoutManager *)_textSelectionDataSource uifIndexByMovingFrom:at lines:forward ? 1 : -1];
     else if (!extending && a != b && destination == NSTextSelectionNavigationDestinationCharacter)
         to = at;        /* a move collapses a selection to its end */
     else
         to = [self from:at forward:forward destination:destination];
-    NSTextRange *result = extending ? Span(MIN(forward ? a : b, to), MAX(forward ? a : b, to)) : Span(to, to);
-    return [[NSTextSelection alloc] initWithRange:result affinity:forward ? NSTextSelectionAffinityUpstream : NSTextSelectionAffinityDownstream
-                                      granularity:NSTextSelectionGranularityCharacter];
+    NSTextRange *result = !extending ? Span(to, to)
+        : destination >= NSTextSelectionNavigationDestinationLine ? Span(MIN(a, to), MAX(b, to))        /* a line and more: all stays selected */
+        : Span(MIN(anchor, to), MAX(anchor, to));
+    BOOL upstream = forward && destination == NSTextSelectionNavigationDestinationLine;
+    NSTextSelection *moved = [[NSTextSelection alloc] initWithRange:result affinity:upstream ? NSTextSelectionAffinityUpstream : NSTextSelectionAffinityDownstream
+                                                        granularity:NSTextSelectionGranularityCharacter];
+    if (extending) moved.uifAnchor = @(anchor);
+    return moved;
 }
 
 - (NSTextSelection *)textSelectionForSelectionGranularity:(NSTextSelectionGranularity)granularity enclosingTextSelection:(NSTextSelection *)selection {
