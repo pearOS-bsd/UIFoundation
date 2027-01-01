@@ -33,6 +33,7 @@ typedef struct {
     NSTextContainer *_extraContainer;
     BOOL _valid;
     NSUInteger _asked;        /* characters that layout was asked for, with non-contiguous layout */
+    NSMapTable *_blocks;      /* block or table to NSData of BlockRects */
 }
 
 - (instancetype)init {
@@ -45,6 +46,7 @@ typedef struct {
     _lineCount = _glyphCount = 0;
     _extra = _extraUsed = CGRectZero;
     _extraContainer = nil;
+    [_blocks removeAllObjects];
     _valid = NO;
 }
 - (void)dealloc {
@@ -121,6 +123,29 @@ static int ByCharacter(const void *a, const void *b) {
     }
 }
 
+/* the rectangles of a table or of one of its cells */
+typedef struct { CGRect layout, bounds; NSUInteger first, end; } BlockRects;
+
+/* the boxes of a block round its content (edges: 0 left, 1 top, 2 right, 3 bottom): percentages are of the width of the table, every value is
+ * rounded up, then the borders of a table that collapses them are halved (-[NSTextBlockLayoutHelper initWithTextBlock:...]) */
+typedef struct { CGFloat margin[4], border[4], padding[4], width; } Boxes;
+static CGFloat Measure(CGFloat v, NSTextBlockValueType type, CGFloat whole) {
+    return ceil(MAX(type == NSTextBlockPercentageValueType ? whole / 100 * v : v, 0));
+}
+static Boxes BoxesOf(NSTextBlock *b, CGFloat whole, BOOL collapse) {
+    Boxes x;
+    for (int e = 0; e < 4; e++) {
+        x.margin[e] = Measure([b widthForLayer:NSTextBlockMargin edge:e], [b widthValueTypeForLayer:NSTextBlockMargin edge:e], whole);
+        x.border[e] = Measure([b widthForLayer:NSTextBlockBorder edge:e], [b widthValueTypeForLayer:NSTextBlockBorder edge:e], whole) * (collapse ? 0.5 : 1);
+        x.padding[e] = Measure([b widthForLayer:NSTextBlockPadding edge:e], [b widthValueTypeForLayer:NSTextBlockPadding edge:e], whole);
+    }
+    x.width = Measure(b.contentWidth, b.contentWidthValueType, whole);
+    return x;
+}
+static CGFloat Around(const Boxes *b, int e) { return b->margin[e] + b->border[e] + b->padding[e]; }
+
+typedef struct { NSTextTableBlock *__unsafe_unretained block; NSRange range; Boxes boxes; CGRect bounds, layout; CGFloat height, baseline; NSUInteger line, lineEnd; } Cell;
+
 static NSTextTableBlock *CellAt(NSAttributedString *text, NSUInteger at) {
     for (id b in [(NSParagraphStyle *)[text attribute:@"NSParagraphStyle" atIndex:at effectiveRange:NULL] textBlocks])
         if ([b isKindOfClass:[NSTextTableBlock class]]) return b;
@@ -166,47 +191,148 @@ typedef struct { CGFloat x, width, height, pad; NSUInteger container, taken; BOO
     return at;
 }
 
-/* a table of one level: equal columns of what the margins, borders and padding leave, or the percentages asked for */
+- (void)keep:(BlockRects)rects for:(NSTextBlock *)block {
+    if (!_blocks) _blocks = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality | NSPointerFunctionsStrongMemory valueOptions:NSPointerFunctionsStrongMemory];
+    [_blocks setObject:[NSData dataWithBytes:&rects length:sizeof rects] forKey:block];
+}
+
+/* A table of one level, row by row, with the widths of -[NSTextTable rectForBlock:layoutAtPoint:inRect:textContainer:characterRange:]: a row
+ * holds the cells that start in it and those of earlier rows that reach into it; cells with a width keep it (scaled down together when they do
+ * not fit), the others share what is left by their column spans; a cell starts where the cells left of it end.  A row ends below the tallest of
+ * the cells that end in it.  Vertical alignment moves the lines of a shorter cell down (test/table_probe.m). */
 - (NSUInteger)layTable:(NSTextTable *)table at:(NSUInteger)at room:(Room *)room y:(CGFloat *)y {
     NSTextStorage *text = _textStorage;
     NSString *s = text.string;
-    NSUInteger length = s.length, columns = MAX(table.numberOfColumns, 1);
-    Room outer = *room;
-    CGFloat pad = outer.pad, inner = MAX(outer.width - 2 * pad, 1);
-    while (at < length && !room->full) {
-        NSTextTableBlock *cell = CellAt(text, at);
-        if (!cell || cell.table != table) break;
-        NSInteger row = cell.startingRow;
-        CGFloat top = *y, bottom = top, x = pad;
-        while (at < length && cell && cell.table == table && cell.startingRow == row) {
-            NSUInteger end = at;
-            while (end < length && CellAt(text, end) == cell) end = NSMaxRange([s paragraphRangeForRange:NSMakeRange(end, 0)]);
-            CGFloat left = 0, right = 0, up = 0, down = 0, extras = 0;
-            for (NSTextBlockLayer layer = NSTextBlockPadding; layer <= NSTextBlockMargin; layer++) {
-                left += [cell widthForLayer:layer edge:NSRectEdgeMinX];
-                right += [cell widthForLayer:layer edge:NSRectEdgeMaxX];
-                up += [cell widthForLayer:layer edge:NSRectEdgeMinY];
-                down += [cell widthForLayer:layer edge:NSRectEdgeMaxY];
-            }
-            extras = (left + right) * columns;
-            CGFloat content = floor((inner - extras) * cell.columnSpan / columns);
-            if (cell.contentWidth > 0) {
-                content = cell.contentWidthValueType == NSTextBlockPercentageValueType ? floor((inner - extras) * cell.contentWidth / 100 + 0.001) : cell.contentWidth;
-                /* a cell with a neighbour to its right gives up the width of the border between them */
-                if (cell.startingColumn + cell.columnSpan < (NSInteger)columns) content -= [cell widthForLayer:NSTextBlockBorder edge:NSRectEdgeMaxX];
-            }
-            Room inside = { outer.x + x + left - pad, content + 2 * pad, outer.height, pad, outer.container, room->taken, NO };
-            CGFloat cy = top + up;
-            at = [self lay:NSMakeRange(at, end - at) room:&inside y:&cy];
-            room->taken = inside.taken;
-            if (inside.full) { room->full = YES; break; }
-            bottom = MAX(bottom, cy + down);
-            x += left + content + right;
-            cell = at < length ? CellAt(text, at) : nil;
-        }
-        *y = bottom;
+    NSUInteger length = s.length, count = 0, space = 0;
+    Cell *cells = NULL;
+    while (at < length) {
+        NSTextTableBlock *block = CellAt(text, at);
+        if (!block || block.table != table) break;
+        NSUInteger end = at;
+        while (end < length && CellAt(text, end) == block) end = NSMaxRange([s paragraphRangeForRange:NSMakeRange(end, 0)]);
+        if (count == space) cells = realloc(cells, (space = space ? space * 2 : 16) * sizeof *cells);
+        cells[count++] = (Cell){ .block = block, .range = NSMakeRange(at, end - at) };
+        at = end;
     }
+    Room outer = *room;
+    CGFloat pad = outer.pad, inner = MAX(outer.width - 2 * pad, 1), top = *y;
+    BOOL collapse = table.collapsesBorders;
+    CGFloat offset = collapse ? 0.5 : 0;
+    Boxes own = BoxesOf(table, inner, collapse);
+    CGFloat whole = table.contentWidth > 0 ? own.width : MAX(inner - Around(&own, 0) - Around(&own, 2), 1);
+    CGFloat left = pad + offset + Around(&own, 0), right = left + whole, rowTop = top + offset + Around(&own, 1), bottom = rowTop;
+    for (NSUInteger i = 0; i < count; i++) cells[i].boxes = BoxesOf(cells[i].block, whole, collapse);
+    for (NSUInteger first = 0, next = 0; first < count && !room->full; first = next) {
+        NSInteger row = cells[first].block.startingRow;
+        for (next = first; next < count && cells[next].block.startingRow == row; next++) {}
+        CGFloat fixed = 0, shares = 0;
+        for (NSUInteger i = 0; i < next; i++) {
+            if (cells[i].block.startingRow + MAX(cells[i].block.rowSpan, 1) <= row) continue;
+            Boxes *b = &cells[i].boxes;
+            if (b->width > 0) fixed += Around(b, 0) + b->width + Around(b, 2);
+            else shares += cells[i].block.columnSpan;
+        }
+        for (NSUInteger i = first; i < next; i++) {
+            Cell *c = &cells[i];
+            Boxes *b = &c->boxes;
+            CGFloat l = Around(b, 0), r = Around(b, 2), span = c->block.columnSpan, total;
+            if (b->width > 0) {
+                total = l + b->width + r;
+                if (fixed > whole + 0.001) total = floor((whole - shares) * total / MAX(fixed, 1));
+            } else {
+                total = floor((whole - fixed) * span / MAX(span, shares));
+            }
+            CGFloat content = MAX(span, total - l - r), x = left;
+            for (NSUInteger j = 0; j < i; j++)
+                if (cells[j].block.startingRow + MAX(cells[j].block.rowSpan, 1) > row && cells[j].block.startingColumn < c->block.startingColumn)
+                    x = MAX(x, CGRectGetMaxX(cells[j].bounds));
+            if (x + l + content + r > right + 0.001) content = MAX(1, right - x - l - r);
+            CGFloat contentY = rowTop + Around(b, 1), cy = contentY;
+            Room inside = { outer.x + x + l - pad, content + 2 * pad, outer.height, pad, outer.container, room->taken, NO };
+            c->line = _lineCount;
+            [self lay:c->range room:&inside y:&cy];
+            room->taken = inside.taken;
+            if (inside.full) room->full = YES;
+            c->lineEnd = _lineCount;
+            c->height = cy - contentY;
+            c->baseline = c->lineEnd > c->line ? _lines[c->line].baseline : 0;
+            c->bounds = CGRectMake(outer.x + x, rowTop, l + content + r, Around(b, 1) + c->height + Around(b, 3));
+            c->layout = CGRectMake(outer.x + x + l, contentY, content, MAX(outer.height - contentY + offset, 0));
+        }
+        /* cells aligned on their baselines move down to the lowest of them first */
+        CGFloat baseline = 0;
+        for (NSUInteger i = first; i < next; i++)
+            if (cells[i].block.verticalAlignment == NSTextBlockBaselineAlignment) baseline = MAX(baseline, cells[i].baseline);
+        for (NSUInteger i = first; i < next; i++) {
+            Cell *c = &cells[i];
+            if (c->block.verticalAlignment != NSTextBlockBaselineAlignment || c->baseline >= baseline) continue;
+            for (NSUInteger k = c->line; k < c->lineEnd; k++) { _lines[k].rect.origin.y += baseline - c->baseline; _lines[k].used.origin.y += baseline - c->baseline; }
+            c->bounds.size.height += baseline - c->baseline;
+        }
+        bottom = rowTop;
+        for (NSUInteger i = 0; i < next; i++)
+            if (cells[i].block.startingRow + MAX(cells[i].block.rowSpan, 1) - 1 == row || (next == count && cells[i].block.startingRow + cells[i].block.rowSpan > row))
+                bottom = MAX(bottom, CGRectGetMaxY(cells[i].bounds));
+        for (NSUInteger i = 0; i < next; i++) {
+            Cell *c = &cells[i];
+            NSInteger last = c->block.startingRow + MAX(c->block.rowSpan, 1) - 1;
+            if (last != row && !(next == count && last > row)) continue;
+            CGFloat spare = bottom - CGRectGetMaxY(c->bounds);
+            CGFloat down = c->block.verticalAlignment == NSTextBlockMiddleAlignment ? spare / 2 : c->block.verticalAlignment == NSTextBlockBottomAlignment ? spare : 0;
+            if (down > 0)
+                for (NSUInteger k = c->line; k < c->lineEnd; k++) { _lines[k].rect.origin.y += down; _lines[k].used.origin.y += down; }
+            c->bounds.size.height = bottom - c->bounds.origin.y;
+            [self keep:(BlockRects){ c->layout, c->bounds, c->range.location, NSMaxRange(c->range) } for:c->block];
+        }
+        rowTop = bottom;
+    }
+    if (count) {
+        CGRect bounds = CGRectMake(outer.x + pad, top, table.contentWidth > 0 ? whole + Around(&own, 0) + Around(&own, 2) : inner, bottom + Around(&own, 3) - top);
+        CGRect layout = CGRectMake(outer.x + left, top + offset + Around(&own, 1), whole, MAX(outer.height - top, 0));
+        [self keep:(BlockRects){ layout, bounds, cells[0].range.location, NSMaxRange(cells[count - 1].range) } for:table];
+    }
+    *y = bottom;
+    free(cells);
     return at;
+}
+
+- (BlockRects)rectsOf:(NSTextBlock *)block {
+    [self layout];
+    BlockRects r = { CGRectZero, CGRectZero, 0, 0 };
+    [(NSData *)[_blocks objectForKey:block] getBytes:&r length:sizeof r];
+    return r;
+}
+- (CGRect)layoutRectForTextBlock:(NSTextBlock *)block glyphRange:(NSRange)range { return [self rectsOf:block].layout; }
+- (CGRect)boundsRectForTextBlock:(NSTextBlock *)block glyphRange:(NSRange)range { return [self rectsOf:block].bounds; }
+- (CGRect)rect:(BOOL)bounds ofBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyph effectiveRange:(NSRangePointer)effective {
+    BlockRects r = [self rectsOf:block];
+    NSUInteger c = glyph < _glyphCount ? _glyphs[glyph].character : NSNotFound;
+    if (c < r.first || c >= r.end) { if (effective) *effective = NSMakeRange(NSNotFound, 0); return CGRectZero; }
+    if (effective) *effective = [self glyphRangeForCharacterRange:NSMakeRange(r.first, r.end - r.first) actualCharacterRange:NULL];
+    return bounds ? r.bounds : r.layout;
+}
+- (CGRect)layoutRectForTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyph effectiveRange:(NSRangePointer)range { return [self rect:NO ofBlock:block atIndex:glyph effectiveRange:range]; }
+- (CGRect)boundsRectForTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyph effectiveRange:(NSRangePointer)range { return [self rect:YES ofBlock:block atIndex:glyph effectiveRange:range]; }
+
+/* tables behind their cells, each block drawn by itself */
+- (void)drawBlocks:(NSRange)range at:(CGPoint)origin {
+    if (!_blocks.count) return;
+    NSRange chars = [self characterRangeForGlyphRange:range actualGlyphRange:NULL];
+    NSMutableArray *order = [NSMutableArray array];
+    for (NSTextBlock *b in _blocks) {
+        BlockRects r = [self rectsOf:b];
+        if (r.first < NSMaxRange(chars) && r.end > chars.location) [order addObject:b];
+    }
+    [order sortUsingComparator:^NSComparisonResult(id a, id b) {
+        BOOL x = [a isKindOfClass:[NSTextTable class]], y = [b isKindOfClass:[NSTextTable class]];
+        if (x != y) return x ? NSOrderedAscending : NSOrderedDescending;
+        NSUInteger p = [self rectsOf:a].first, q = [self rectsOf:b].first;
+        return p < q ? NSOrderedAscending : p > q ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (NSTextBlock *b in order) {
+        BlockRects r = [self rectsOf:b];
+        [b drawBackgroundWithFrame:CGRectOffset(r.bounds, origin.x, origin.y) inView:nil characterRange:NSMakeRange(r.first, r.end - r.first) layoutManager:self];
+    }
 }
 
 - (void)layout {
@@ -395,6 +521,18 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
         below = point.y >= CGRectGetMaxY(f->rect);
         if (!below) break;
     }
+    for (NSUInteger i = 0; i < _lineCount; i++)
+        if (_lines[i].container == c && CGRectContainsPoint(_lines[i].rect, point)) { f = &_lines[i]; below = NO; break; }
+    /* beside the cells of a row: the nearest of them */
+    if (f && !CGRectContainsPoint(f->rect, point) && point.y >= CGRectGetMinY(f->rect) && point.y < CGRectGetMaxY(f->rect) && _blocks.count) {
+        CGFloat best = CGFLOAT_MAX;
+        for (NSUInteger i = 0; i < _lineCount; i++) {
+            CGRect r = _lines[i].rect;
+            if (_lines[i].container != c || point.y < CGRectGetMinY(r) || point.y >= CGRectGetMaxY(r)) continue;
+            CGFloat d = point.x < r.origin.x ? r.origin.x - point.x : point.x - CGRectGetMaxX(r);
+            if (d < best) { best = d; f = &_lines[i]; below = NO; }
+        }
+    }
     CGFloat part = 0;
     NSUInteger g = 0;
     if (f && f->count) {
@@ -426,6 +564,7 @@ static NSUInteger GlyphFrom(const Glyph *glyphs, NSUInteger count, NSUInteger ch
     CGContextRef c = [g CGContext];
     if (!c) return;
     BOOL flipped = [g isFlipped];
+    if (background) [self drawBlocks:range at:origin];
     for (NSUInteger i = 0; i < _lineCount; i++) {
         const Fragment *f = &_lines[i];
         if (f->first + f->count <= range.location || f->first >= NSMaxRange(range)) continue;

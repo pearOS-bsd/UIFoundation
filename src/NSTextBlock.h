@@ -27,5 +27,6 @@ typedef NS_ENUM(NSUInteger, NSTextBlockVerticalAlignment) { NSTextBlockTopAlignm
 - (void)setBorderColor:(nullable id)color;
 - (void)setBorderColor:(nullable id)color forEdge:(NSInteger)edge;
 - (nullable id)borderColorForEdge:(NSInteger)edge;
+- (void)drawBackgroundWithFrame:(CGRect)frame inView:(nullable id)view characterRange:(NSRange)range layoutManager:(id)manager;
 @end
 NS_ASSUME_NONNULL_END
